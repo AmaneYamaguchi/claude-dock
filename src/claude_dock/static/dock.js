@@ -1,0 +1,444 @@
+// <claude-dock>：アプリの画面の中で Claude Code と話す欄（tat app の shell.html から切り出した，2026-12-03）．
+//
+//   <script type="module" src="/claude-dock/dock.js"></script>
+//   <claude-dock launcher></claude-dock>
+//
+// 属性
+//   overlay       右下に浮かべ，背景を透かして下の画面が見えるようにする（広い盤・図の上など）．付けなければ普通の箱（右の欄など）
+//   launcher      閉じている間，右下に丸い Claude のボタンを出す（アプリに自前の開くボタンが無いとき）
+//   api           サーバーの道（既定 /api/chat）
+//   storage-key   localStorage の名前の頭（既定 claude-dock）．開いているか・送った発言の履歴を覚える
+//   readonly      読むだけ（前の会話を選んで読める．送る・切り替えるはできない）
+// プロパティ・メソッド
+//   dock.context = "書き起こし" か () => "…"   送るときに添える，開いているページの知らせ
+//   dock.open() / close() / toggle()           開いた・閉じたら "dock-toggle"（detail.open）を出す
+//   dock.ask("…")                              開いて送る（アプリの中のボタンから頼むとき）
+// 見た目は CSS で外から変えられる（claude-dock { width: 360px } など）．色は --dock-accent ほか（下の :host）
+
+const LOGO = `<svg viewBox="0 0 24 24" fill="#D97757"><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg>`;
+const SEND = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>`;
+const T = {
+  connecting: "つないでいます", thinking: "考えています…", waiting: "待っています", fresh: "新しい会話",
+  waitPerm: "許可を待っています（上のボタンで答えてください）", reconnect: "つなぎ直しています",
+  denied: "この端末からは使えません", deniedMsg: "Claude の欄は，この PC か Tailscale でつないだ端末からだけ使えます．",
+  noServer: "サーバーにつながりませんでした．", sendFail: (s) => `送れませんでした（${s}）`, cut: "返事が途中で終わりました",
+  pick: "会話を選ぶ", readonly: "この PC で行われた会話を選んで読めます（送ることはできません）",
+  readonlyNow: "読むだけ（送ることはできません）", readFail: "読めませんでした", loading: "読み込んでいます…",
+  perm: "許可の確認", allow: "許可する", always: "いつも許可", deny: "断る", modeLabel: "許可：",
+  answered: { allow: "許可した", always: "いつも許可にした", deny: "断った" },
+  placeholder: "Claude への発言（音声入力も使えます）",
+};
+
+const CSS = `
+:host {
+  --dock-bg: #ffffff; --dock-fg: #1f2328; --dock-muted: #6b7280; --dock-line: #e2e2de; --dock-bar: #efefeb;
+  --dock-accent: #d97757; --dock-bubble: #f3f4f6; --dock-width: 420px;
+  position: relative; display: flex; flex-direction: column; width: var(--dock-width); flex: none; min-height: 0;
+  border-left: 1px solid var(--dock-line); background: var(--dock-bg); color: var(--dock-fg);
+  font-family: system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif; font-size: 14px; box-sizing: border-box;
+}
+:host(:not([open])) { display: none; }
+:host(:not([open])[launcher]) { display: block; position: fixed; right: 16px; bottom: 16px; width: auto; border: 0; background: none; z-index: 20; }
+:host(:not([open])) .panel { display: none; }
+:host([open]) .launch { display: none; }
+* { box-sizing: border-box; }
+.panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.launch { width: 48px; height: 48px; border-radius: 50%; padding: 0; display: flex; align-items: center; justify-content: center;
+  background: #fff; border: 1px solid var(--dock-line); box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+.launch svg { width: 26px; height: 26px; }
+button { font: inherit; cursor: pointer; border: 1px solid var(--dock-line); background: var(--dock-bg); color: inherit; border-radius: 4px; padding: 2px 0; }
+button:hover { background: #f0f0ec; }
+button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
+[hidden] { display: none !important; }
+.bar { display: flex; gap: 4px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--dock-line); background: var(--dock-bar); flex-wrap: wrap; }
+.bar button { width: 4.5em; font-size: 13px; }
+.bar select { font: inherit; font-size: 12px; }
+.bar .sess { width: 9em; }
+.bar .grow { flex: 1; }
+.bar .x { width: 26px; height: 24px; padding: 0; line-height: 1; }
+/* Claude の今の様子は入力欄のすぐ上に */
+.stat { padding: 3px 10px 0; color: var(--dock-muted); font-size: 12px; min-height: 1.4em; }
+.stat.busy::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%;
+  background: var(--dock-accent); vertical-align: 1px; animation: pulse 1s ease-in-out infinite alternate; }
+@keyframes pulse { from { opacity: .25; } to { opacity: 1; } }
+/* 止めるボタンは直前の自分の発言の左下に（返事を作っている間だけ） */
+.log .u { position: relative; }
+.stop { position: absolute; left: -34px; bottom: 0; width: 26px; height: 26px; padding: 0; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; background: #fff; color: #b91c1c; border-color: #fca5a5; }
+.stop:hover { background: #fee2e2; }
+.stop svg { width: 11px; height: 11px; }
+.log { flex: 1; overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.log .u { align-self: flex-end; background: #1f2328; color: #fff; border-radius: 10px 10px 2px 10px; padding: 6px 10px; max-width: 88%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.log .a { background: var(--dock-bubble); border-radius: 10px 10px 10px 2px; padding: 6px 10px; max-width: 96%; overflow-wrap: anywhere; line-height: 1.55; }
+.log .a p { margin: 0 0 6px; } .log .a p:last-child { margin: 0; }
+.log .a ul, .log .a ol { margin: 2px 0 6px; padding-left: 1.3em; }
+.log .a li > ul, .log .a li > ol { margin: 1px 0 2px; padding-left: 1.1em; }
+.log .a li > ul { list-style: circle; }
+.log .a h4 { margin: 6px 0 4px; font-size: 1em; }
+.log .a code { background: #e5e7eb; border-radius: 3px; padding: 0 3px; font-size: 0.92em; }
+.log .a pre { background: #e5e7eb; padding: 6px; border-radius: 4px; overflow: auto; white-space: pre-wrap; }
+.log .a table { border-collapse: collapse; font-size: 0.92em; margin: 4px 0; }
+.log .a td, .log .a th { border: 1px solid #d1d5db; padding: 2px 5px; vertical-align: top; }
+.log .t { color: var(--dock-muted); font-size: 12px; overflow-wrap: anywhere; }
+.log .n { color: #92400e; font-size: 12px; }
+.log .e { color: #b91c1c; font-size: 12px; }
+.log .p { border: 1px solid #f59e0b; background: #fffbeb; border-radius: 8px; padding: 8px; font-size: 13px; }
+.log .p pre { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-height: 12em; overflow: auto; }
+.log .p .btns { display: flex; gap: 6px; margin-top: 6px; }
+.log .p .btns button { width: 7em; }
+.in { display: flex; gap: 6px; padding: 4px 8px 8px; align-items: flex-end; }
+.in textarea { flex: 1; font: inherit; color: inherit; resize: vertical; min-height: 4.2em; max-height: 40vh; padding: 6px; border: 1px solid var(--dock-line); border-radius: 6px; }
+.in button { width: 42px; height: 38px; padding: 0; background: #1f2328; color: #fff; border-color: #1f2328; display: flex; align-items: center; justify-content: center; }
+.in button:hover { background: #374151; }
+.in button svg { width: 18px; height: 18px; }
+.log.replay { overflow: hidden; }
+/* 残っている会話を流し込んで一番下まで送る間は，欄全体を薄くして操作できないことを示す */
+:host(.replay)::after { content: attr(data-loading); position: absolute; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
+  background: rgba(247,247,245,.7); color: var(--dock-muted); font-size: 13px; cursor: progress; }
+/* 重ねるとき：右下に浮かべ，背景を半透明にして下の画面が透けて見えるようにする */
+:host([overlay][open]) { position: fixed; right: 12px; bottom: 12px; height: min(72vh, 680px); z-index: 10;
+  border: 1px solid rgba(0,0,0,.12); border-radius: 12px; overflow: hidden; background: rgba(255,255,255,.3);
+  -webkit-backdrop-filter: blur(1.5px); backdrop-filter: blur(1.5px); box-shadow: 0 6px 24px rgba(0,0,0,.14); }
+:host([overlay]) .bar { background: rgba(239,239,235,.45); }
+:host([overlay]) .in textarea { background: rgba(255,255,255,.8); }
+:host([overlay]) .log .a { background: rgba(243,244,246,.82); }
+/* 狭い画面：下から出る板にする */
+@media (max-width: 760px) {
+  :host([open]), :host([overlay][open]) { position: fixed; inset: auto 0 0 0; height: 70vh; width: auto; z-index: 20; border: 0; border-radius: 0;
+    border-top: 2px solid #1f2328; box-shadow: 0 -4px 16px rgba(0,0,0,.15); background: var(--dock-bg); backdrop-filter: none; }
+}
+`;
+
+const escH = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// 返事の Markdown を軽く整える（見出し・箇条書き・表・コード・太字）
+export function md(text) {
+  const out = [];
+  const lines = String(text).split("\n");
+  let i = 0;
+  const inl = (t) => escH(t).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+  while (i < lines.length) {
+    const l = lines[i];
+    if (l.startsWith("```")) {
+      const buf = [];
+      for (i++; i < lines.length && !lines[i].startsWith("```"); i++) buf.push(lines[i]);
+      out.push(`<pre>${escH(buf.join("\n"))}</pre>`); i++; continue;
+    }
+    if (/^\s*\|/.test(l)) {
+      const rows = [];
+      for (; i < lines.length && /^\s*\|/.test(lines[i]); i++) if (!/^\s*\|[\s|:-]+\|\s*$/.test(lines[i])) rows.push(lines[i]);
+      out.push("<table>" + rows.map((r) => "<tr>" + r.trim().replace(/^\||\|$/g, "").split("|").map((c) => `<td>${inl(c.trim())}</td>`).join("") + "</tr>").join("") + "</table>");
+      continue;
+    }
+    if (/^\s*([-*]|\d+\.)\s+/.test(l)) {  // 箇条書き．字下げで入れ子にする（深い行は直前の項目の中へ）
+      const LI = /^(\s*)([-*]|\d+\.)\s+(.*)$/;
+      const items = [];
+      for (; i < lines.length && LI.test(lines[i]); i++) {
+        const [, sp, mk, body] = lines[i].match(LI);
+        items.push({ d: sp.replace(/\t/g, "    ").length, ol: /\d/.test(mk), html: inl(body) });
+      }
+      const build = (from, to) => {
+        let h = "", j = from;
+        const tag = items[from].ol ? "ol" : "ul";
+        while (j < to) {
+          let k = j + 1;
+          while (k < to && items[k].d > items[j].d) k++;
+          h += `<li>${items[j].html}${k > j + 1 ? build(j + 1, k) : ""}</li>`;
+          j = k;
+        }
+        return `<${tag}>${h}</${tag}>`;
+      };
+      out.push(build(0, items.length)); continue;
+    }
+    if (/^#{1,6}\s/.test(l)) { out.push(`<h4>${inl(l.replace(/^#+\s*/, ""))}</h4>`); i++; continue; }
+    if (!l.trim()) { i++; continue; }
+    const para = [];
+    for (; i < lines.length && lines[i].trim() && !/^(```|#{1,6}\s|\s*\||\s*([-*]|\d+\.)\s)/.test(lines[i]); i++) para.push(inl(lines[i]));
+    out.push(`<p>${para.join("<br>")}</p>`);
+  }
+  return out.join("");
+}
+
+class ClaudeDock extends HTMLElement {
+  static observedAttributes = ["readonly"];
+
+  constructor() {
+    super();
+    this.context ??= "";  // 部品が定義される前に入れられた値はそのまま使う
+    this.s = { es: null, cur: null, curText: "", busy: false, ok: null, replay: false, session: null, state: "", hi: null, draft: "" };
+    const root = this.attachShadow({ mode: "open" });
+    root.innerHTML = `<style>${CSS}</style>
+      <button class="launch" title="Claude と話す" aria-label="Claude と話す">${LOGO}</button>
+      <div class="panel">
+        <div class="bar">
+          <button class="new" title="新しい会話を始める">+ New</button>
+          <select class="sess" title="前の会話を選んで続ける（ほかで開かれている会話は，元の会話を書き換えず分けて続けます）"><option value="">${T.pick}</option></select>
+          <select class="mode" title="許可の確かめ方（Shift+Tab）"></select>
+          <span class="grow"></span>
+          <button class="x" title="閉じる" aria-label="閉じる">×</button>
+        </div>
+        <div class="log"></div>
+        <div class="stat">${T.connecting}</div>
+        <div class="in">
+          <textarea placeholder="${T.placeholder}"></textarea>
+          <button class="send" title="送信（Enter）" aria-label="送信">${SEND}</button>
+        </div>
+      </div>`;
+    this.dataset.loading = T.loading;
+    const q = (s) => root.querySelector(s);
+    this.$ = { log: q(".log"), stat: q(".stat"), text: q("textarea"), send: q(".send"), sess: q(".sess"), mode: q(".mode"), neu: q(".new") };
+    q(".launch").addEventListener("click", () => this.open());
+    q(".x").addEventListener("click", () => this.close());
+    this.$.send.addEventListener("click", () => this.#sendInput());
+    this.$.text.addEventListener("keydown", (e) => this.#key(e));
+    this.$.log.addEventListener("click", (e) => { if (e.target.closest(".stop")) this.#post({ kind: "interrupt" }); });
+    this.$.neu.addEventListener("click", () => this.#post({ kind: "new" }));  // 今の会話は「会話を選ぶ」から開ける
+    this.$.mode.addEventListener("change", (e) => this.#post({ kind: "mode", mode: e.target.value }));
+    this.$.sess.addEventListener("change", (e) => this.#pickSession(e.target.value));
+  }
+
+  get api() { return this.getAttribute("api") || "/api/chat"; }
+  get readonly() { return this.hasAttribute("readonly"); }
+  set readonly(v) { this.toggleAttribute("readonly", !!v); }
+  get isOpen() { return this.hasAttribute("open"); }
+
+  #store(k, v) {
+    const key = `${this.getAttribute("storage-key") || "claude-dock"}.${k}`;
+    try {
+      if (v === undefined) { const x = localStorage.getItem(key); return x === null ? undefined : JSON.parse(x); }
+      localStorage.setItem(key, JSON.stringify(v));
+    } catch { /* 使えない環境（プライベートなど）では覚えない */ }
+  }
+
+  connectedCallback() {
+    if (Object.hasOwn(this, "readonly")) {  // 部品が定義される前に入れられた値を，属性に移す
+      const v = this.readonly;
+      delete this.readonly;
+      this.readonly = v;
+    }
+    if (this.#store("chat") && !this.isOpen) this.open();
+  }
+
+  attributeChangedCallback(name) {
+    if (name !== "readonly") return;
+    const ro = this.readonly;
+    for (const el of [this.$.neu, this.$.send, this.$.mode, this.$.text]) { el.disabled = ro; el.hidden = ro; }
+    if (ro) { this.#stat(T.readonly); this.s.es?.close(); this.s.es = null; }
+  }
+
+  open() {
+    if (!this.isOpen) {
+      this.setAttribute("open", "");
+      this.#store("chat", true);
+      this.dispatchEvent(new CustomEvent("dock-toggle", { detail: { open: true } }));
+    }
+    this.#connect();
+    setTimeout(() => this.$.text.focus(), 0);
+  }
+
+  close() {
+    if (!this.isOpen) return;
+    this.removeAttribute("open");
+    this.#store("chat", false);
+    this.dispatchEvent(new CustomEvent("dock-toggle", { detail: { open: false } }));
+  }
+
+  toggle(open = !this.isOpen) { open ? this.open() : this.close(); }
+
+  // アプリの中のボタン（コメントの回収など）から Claude に頼む．欄が閉じていれば開く
+  async ask(text, page) {
+    this.open();
+    await this.#connect();
+    if (!this.s.ok || this.readonly) return;
+    this.#post({ kind: "prompt", text, page: page ?? this.#page() });
+  }
+
+  #page() {
+    try { return String((typeof this.context === "function" ? this.context() : this.context) ?? ""); } catch { return ""; }
+  }
+
+  // この端末から使えるかを一度だけ確かめる（同時に呼ばれても確かめは 1 回．使えなければ次に開いたときにもう一度）
+  async #check() {
+    const r = await fetch(`${this.api}/sessions`).catch(() => null);
+    if (r && r.ok) return true;
+    this.#stat(T.denied);
+    this.#log("e", r && r.status === 403 ? T.deniedMsg : T.noServer);
+    for (const el of [this.$.neu, this.$.sess, this.$.send, this.$.mode]) el.disabled = true;
+    return false;
+  }
+
+  async #connect() {
+    const s = this.s;
+    this.checking ??= this.#check();
+    s.ok = await this.checking;
+    if (!s.ok) { this.checking = null; return; }
+    if (!this.readonly && !s.es) {
+      s.es = new EventSource(`${this.api}/stream`);
+      s.es.onmessage = (e) => { try { this.#onItem(JSON.parse(e.data)); } catch (err) { console.error(err); } };
+      s.es.onerror = () => this.#stat(T.reconnect, true);
+    }
+    this.#loadSessions();
+  }
+
+  async #post(data) {
+    const r = await fetch(this.api, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }).catch(() => null);
+    if (!r || !r.ok) this.#log("e", T.sendFail(r ? r.status : "-"));
+  }
+
+  #stat(t, busy) { this.$.stat.textContent = t; this.$.stat.classList.toggle("busy", !!busy); }
+
+  #log(cls, html) {
+    const box = this.$.log;
+    const near = this.s.replay || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    const d = document.createElement("div");
+    d.className = cls;
+    d.innerHTML = html;
+    box.appendChild(d);
+    if (near) box.scrollTop = box.scrollHeight;
+    return d;
+  }
+
+  // 返事を作っている間，直前の自分の発言の左下に止めるボタンを出す（会話を開き直すと発言が作り直されるので，毎回置き直す）
+  #placeStop() {
+    this.shadowRoot.querySelector(".stop")?.remove();
+    const us = this.$.log.querySelectorAll(".u");
+    if (!this.s.busy || !us.length) return;
+    us[us.length - 1].insertAdjacentHTML("beforeend", `<button class="stop" title="今の返事を止める（Esc）" aria-label="止める"><svg viewBox="0 0 10 10"><rect width="10" height="10" rx="1.5" fill="currentColor"/></svg></button>`);
+  }
+
+  #onItem(it) {
+    const s = this.s, k = it.kind, box = this.$.log;
+    // つないだ直後は残っている会話がまとめて届く（reset → 記録 → state）．一番下に着くまで手でのスクロールを止める
+    if (k === "reset") { box.innerHTML = ""; s.cur = null; s.replay = true; box.classList.add("replay"); this.classList.add("replay"); return; }
+    if (k === "state") {
+      if (s.replay) {
+        box.scrollTop = box.scrollHeight;
+        requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; s.replay = false; box.classList.remove("replay"); this.classList.remove("replay"); });
+      }
+      if (it.session !== s.session) { s.session = it.session; this.#loadSessions(); }
+      s.busy = it.busy;
+      s.state = it.busy ? T.thinking : (it.session ? T.waiting : T.fresh);
+      this.#stat(box.querySelector(".p:not(.done)") ? T.waitPerm : s.state, it.busy);
+      this.$.mode.innerHTML = Object.entries(it.modes || {}).map(([v, t]) => `<option value="${v}"${v === it.mode ? " selected" : ""}>${T.modeLabel}${escH(t)}</option>`).join("");
+      this.#placeStop();
+      return;
+    }
+    if (k === "user") { s.cur = null; this.#log("u", escH((it.blocks || []).map((b) => b.text || "").join("\n"))); this.#placeStop(); return; }
+    if (k === "delta") {
+      if (!s.cur) { s.cur = this.#log("a", ""); s.curText = ""; }
+      s.curText += it.text;
+      s.cur.innerHTML = md(s.curText);
+      if (box.scrollHeight - box.scrollTop - box.clientHeight < 160) box.scrollTop = box.scrollHeight;
+      return;
+    }
+    if (k === "assistant") {
+      for (const b of it.blocks || []) {
+        if (b.type === "text" && b.text) {
+          if (s.cur) { s.cur.innerHTML = md(b.text); s.cur = null; } else this.#log("a", md(b.text));
+        } else if (b.type === "tool_use") s.cur = null;  // 道具の使用は欄に出さない（発言だけ）
+      }
+      return;
+    }
+    if (k === "permission") {
+      s.cur = null;
+      const x = it.input || {};
+      const body = x.command || x.file_path || JSON.stringify(x, null, 1);
+      const d = this.#log("p", `<div><b>${T.perm}</b>：${escH(it.title || it.tool)}</div><pre>${escH(String(body).slice(0, 2000))}</pre>
+        <div class="btns"><button data-a="allow">${T.allow}</button>${it.can_always ? `<button data-a="always">${T.always}</button>` : ""}<button data-a="deny">${T.deny}</button></div>`);
+      d.dataset.perm = it.id;
+      this.#stat(T.waitPerm, true);
+      d.addEventListener("click", (e) => {
+        const b = e.target.closest("button"); if (!b) return;
+        this.#post({ kind: "answer", id: it.id, answer: b.dataset.a });
+      });
+      return;
+    }
+    if (k === "permission_done") {
+      const d = [...box.querySelectorAll(".p")].find((x) => x.dataset.perm === it.id);
+      if (d) {
+        d.classList.add("done");
+        d.querySelectorAll("button").forEach((b) => (b.disabled = true));
+        d.insertAdjacentHTML("beforeend", `<div class="t">→ ${T.answered[it.answer] || escH(it.answer)}</div>`);
+      }
+      this.#stat(s.state || "", s.busy);
+      return;
+    }
+    if (k === "result") { s.cur = null; if (it.error) this.#log("e", T.cut); return; }
+    if (k === "error") { s.cur = null; this.#log("e", escH(it.text)); return; }
+    if (k === "notice") { this.#log("n", escH(it.text)); return; }
+  }
+
+  // 前の会話のプルダウン．欄を開いたときと会話が変わったときに一覧を入れ替える
+  async #loadSessions() {
+    const r = await fetch(`${this.api}/sessions`).catch(() => null);
+    if (!r || !r.ok) return;
+    const list = await r.json();
+    const fmt = (t) => new Date(t * 1000).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    this.$.sess.innerHTML = `<option value="">${T.pick}</option>` + list.map((x) =>
+      `<option value="${escH(x.id)}"${x.id === this.s.session ? " selected" : ""}>${fmt(x.t)}　${escH(String(x.title).slice(0, 60))}</option>`).join("");
+  }
+
+  async #pickSession(id) {
+    if (this.readonly) {  // 読むだけ：会話を切り替えず，その会話の中身を出す
+      if (!id) return;
+      const r = await fetch(`${this.api}/history?id=${encodeURIComponent(id)}`).catch(() => null);
+      if (!r || !r.ok) { this.#log("e", T.readFail); return; }
+      this.#onItem({ kind: "reset" });
+      for (const it of await r.json()) this.#onItem(it);
+      this.s.session = id;
+      this.#onItem({ kind: "state", session: id, busy: false, mode: "", modes: {} });  // 読み込みの暗転を解く
+      this.#stat(T.readonlyNow);
+      return;
+    }
+    if (id && id !== this.s.session) this.#post({ kind: "resume", id });
+  }
+
+  #sendInput() {
+    const ta = this.$.text, t = ta.value.trim();
+    if (!t || this.readonly) return;
+    this.#post({ kind: "prompt", text: t, page: this.#page() });
+    const hist = (this.#store("chatHist") || []).filter((x) => x !== t);
+    hist.push(t);
+    this.#store("chatHist", hist.slice(-100));
+    this.s.hi = null;
+    ta.value = "";
+  }
+
+  // Claude Code と同じキー: Enter で送る（かな漢字変換の確定では送らない），Shift+Enter・Ctrl+J で改行，
+  // Esc で返事を止める，Shift+Tab で許可の確かめ方を切り替える，先頭で ↑・末尾で ↓ で前に送った発言をたどる
+  #key(e) {
+    const ta = e.target, s = this.s;
+    if (e.isComposing || e.keyCode === 229) return;
+    if ((e.key === "Enter" && e.shiftKey) || (e.ctrlKey && (e.key === "j" || e.key === "J"))) {
+      e.preventDefault();
+      ta.setRangeText("\n", ta.selectionStart, ta.selectionEnd, "end");
+      return;
+    }
+    if (e.key === "Enter" && !e.altKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); this.#sendInput(); return; }
+    if (e.key === "Escape" && s.busy) { e.preventDefault(); this.#post({ kind: "interrupt" }); return; }
+    if (e.key === "Tab" && e.shiftKey) {
+      e.preventDefault();
+      const opts = [...this.$.mode.options].map((o) => o.value);
+      if (opts.length) this.#post({ kind: "mode", mode: opts[(opts.indexOf(this.$.mode.value) + 1) % opts.length] });
+      return;
+    }
+    const hist = this.#store("chatHist") || [];
+    if (e.key === "ArrowUp" && ta.selectionStart === 0 && ta.selectionEnd === 0 && hist.length) {
+      e.preventDefault();
+      if (s.hi === null) { s.draft = ta.value; s.hi = hist.length; }
+      s.hi = Math.max(0, s.hi - 1);
+      ta.value = hist[s.hi];
+      ta.setSelectionRange(0, 0);
+      return;
+    }
+    if (e.key === "ArrowDown" && s.hi !== null && ta.selectionStart === ta.value.length) {
+      e.preventDefault();
+      s.hi += 1;
+      if (s.hi >= hist.length) { ta.value = s.draft || ""; s.hi = null; } else ta.value = hist[s.hi];
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+    }
+  }
+}
+
+if (!customElements.get("claude-dock")) customElements.define("claude-dock", ClaudeDock);
+export { ClaudeDock };
