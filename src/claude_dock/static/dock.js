@@ -10,6 +10,7 @@
 //   storage-key   localStorage の名前の頭（既定 claude-dock）．開いているか・送った発言の履歴を覚える
 //   readonly      読むだけ（前の会話を選んで読める．送る・切り替えるはできない）
 //   no-slash      「/」で入力欄へ移る機能を切る
+//   placeholder   入力欄の空のときの文（既定はキーの説明．キーボードの無い端末では「Claude への発言」）
 // 会話の扱い：アプリで始めた会話だけを続ける．ターミナルなどの会話は読むだけで，「写して続ける」を押したときだけ写しを作る
 // プロパティ・メソッド
 //   dock.context = "書き起こし" か () => "…"   送るときに添える，開いているページの知らせ
@@ -32,7 +33,8 @@ const T = {
   readonlyNow: "読むだけ（送ることはできません）", readFail: "読めませんでした", loading: "読み込んでいます…",
   perm: "許可の確認", allow: "許可する", always: "いつも許可", deny: "断る", modeLabel: "許可：",
   answered: { allow: "許可した", always: "いつも許可にした", deny: "断った" },
-  placeholder: "Claude への発言（音声入力も使えます）",
+  placeholder: "/ で入力　Enter で送信　Shift+Enter で改行",  // キーボードのある端末
+  placeholderTouch: "Claude への発言",  // スマホ・タブレット（キーの説明は使えない）
 };
 
 const CSS = `
@@ -170,7 +172,7 @@ export function md(text) {
 }
 
 class ClaudeDock extends HTMLElement {
-  static observedAttributes = ["readonly"];
+  static observedAttributes = ["readonly", "placeholder"];
 
   constructor() {
     super();
@@ -191,7 +193,7 @@ class ClaudeDock extends HTMLElement {
         <div class="log"></div>
         <div class="stat">${T.connecting}</div>
         <div class="in">
-          <textarea placeholder="${T.placeholder}"></textarea>
+          <textarea></textarea>
           <button class="send" title="送信（Enter）" aria-label="送信">${SEND}</button>
         </div>
       </div>`;
@@ -230,6 +232,7 @@ class ClaudeDock extends HTMLElement {
       this.readonly = v;
     }
     if (!this.hasAttribute("no-slash")) this.watchKeys(document);
+    this.#placeholder();
     if (this.#store("chat") && !this.isOpen) this.open();
   }
 
@@ -248,7 +251,13 @@ class ClaudeDock extends HTMLElement {
     });
   }
 
+  #placeholder() {
+    const touch = matchMedia("(hover: none) and (pointer: coarse)").matches;
+    this.$.text.placeholder = this.getAttribute("placeholder") ?? (touch || this.hasAttribute("no-slash") ? T.placeholderTouch : T.placeholder);
+  }
+
   attributeChangedCallback(name) {
+    if (name === "placeholder") { this.#placeholder(); return; }
     if (name !== "readonly") return;
     const ro = this.readonly;
     for (const el of [this.$.neu, this.$.send, this.$.mode, this.$.text]) { el.disabled = ro; el.hidden = ro; }
