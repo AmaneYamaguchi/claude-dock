@@ -63,6 +63,9 @@ class DockConfig:
     comments: Path | bool = False
     # アプリどうしの会話（claude_dock.peers）．使うツールだけ短い名前を付ける（"テーマ分析"，"論文" など．ほかのアプリはこの名前で頼む）
     peer_name: str | None = None
+    # 欄の吹き出しの左に出すアイコン（短い文字．既定は名前の頭 2 文字）と色（CSS の色．既定は名前から決まる色）
+    peer_icon: str = ""
+    peer_color: str = ""
 
     @property
     def comments_path(self) -> Path | None:
@@ -99,6 +102,16 @@ def _blocks(content) -> list[dict]:
                 "ToolResultBlock": "tool_result"}.get(type(b).__name__, type(b).__name__)
         out.append({"type": kind, **dataclasses.asdict(b)})
     return out
+
+
+def _ask_answer(content, app: str) -> str:
+    """ask_app の道具の結果から，相手の答えの本文を取り出す（頭の「「app」の答え：」は外す）．"""
+    if isinstance(content, list):
+        text = "\n".join(c.get("text", "") for c in content if isinstance(c, dict))
+    else:
+        text = str(content or "")
+    head = f"「{app}」の答え：\n"
+    return text.removeprefix(head)
 
 
 def _jsonable(obj):
@@ -170,6 +183,7 @@ class Chat:
         self._n = 0
         self._reader = None
         self._tagged: set[str] = set()
+        self._asked: dict[str, str] = {}  # 記録を読み直すとき：ask_app の道具の id → 頼んだアプリ
         # アプリどうしの会話（peers）
         self.peer_url: str | None = None  # 一覧に載せた自分の URL
         self.peer_token: str | None = None  # ほかのアプリがこのアプリに送るときの合言葉
@@ -208,14 +222,16 @@ class Chat:
         from claude_dock import peers
 
         self.peer_url = f"http://127.0.0.1:{port}"
-        self.peer_token = peers.register(self.config.peer_name, self.peer_url, self.cwd)
+        self.peer_token = peers.register(self.config.peer_name, self.peer_url, self.cwd,
+                                         self.config.peer_icon, self.config.peer_color)
         atexit.register(peers.unregister, self.config.peer_name, self.peer_token)
 
-    def peer_apps(self) -> list[str]:
+    def peer_apps(self) -> list[dict]:
         """@ で話しかけられるアプリ（自分のほか）．"""
         from claude_dock import peers
 
-        return sorted(a for a in peers.apps() if a != self.config.peer_name)
+        return [{"name": a["name"], "icon": a.get("icon", ""), "color": a.get("color", "")}
+                for a in sorted(peers.apps().values(), key=lambda a: a["name"]) if a["name"] != self.config.peer_name]
 
     def peer_log(self, rid: str) -> list[dict]:
         """頼み（rid）に応えた回の経過：その頼みの後から，次の発言の前までの返事と道具（今の会話の記録から）．"""
@@ -257,9 +273,14 @@ class Chat:
     def peer_result(self, data: dict) -> None:
         asyncio.run_coroutine_threadsafe(self._peer_result(data), self.loop)
 
+    def self_item(self) -> dict:
+        """このアプリの名前とアイコン（欄がつないだ直後，残っている会話より先に送る．吹き出しのアイコンに使う）．"""
+        return {"kind": "self", "peer": self.config.peer_name, "icon": self.config.peer_icon, "color": self.config.peer_color}
+
     def state(self) -> dict:
         return {"kind": "state", "session": self.session_id or self.lost, "busy": self.busy, "mode": self.mode,
-                "modes": PERMISSION_MODES, "peer": self.config.peer_name}
+                "modes": PERMISSION_MODES, "peer": self.config.peer_name,
+                "icon": self.config.peer_icon, "color": self.config.peer_color}
 
     def _mine(self) -> set[str]:
         """印がまだ無くてもアプリの会話とみなすもの: 前に覚えた最後の会話と，この起動で作った会話．"""
@@ -413,7 +434,12 @@ class Chat:
         blocks = _blocks(msg.get("content"))
         if role == "user":
             if blocks and all(b.get("type") == "tool_result" for b in blocks):
-                return [{"kind": "tool_results", "blocks": blocks}]
+                out = [{"kind": "tool_results", "blocks": blocks}]
+                for b in blocks:  # ほかのアプリに頼んだことの結果（ask_app の道具の結果）
+                    app = self._asked.pop(b.get("tool_use_id"), None)
+                    if app:
+                        out.append({"kind": "peer_back", "from": app, "id": "", "text": _ask_answer(b.get("content"), app)})
+                return out
             texts = [b for b in blocks if b.get("type") == "text"]
             if texts:
                 from claude_dock import peers
@@ -435,6 +461,8 @@ class Chat:
             if b.get("type") == "tool_use" and b.get("name") == "mcp__apps__ask_app":
                 x = b.get("input") or {}
                 out.append({"kind": "peer_out", "to": x.get("app", "?"), "text": x.get("text", "")})
+                if b.get("id"):
+                    self._asked[b["id"]] = x.get("app", "?")
         return out
 
     async def _read(self) -> None:

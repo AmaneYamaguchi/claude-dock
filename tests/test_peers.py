@@ -204,7 +204,7 @@ def test_mention(tmp_path, monkeypatch):
     assert sends == []  # 返事はこのアプリの Claude には渡さない
     _run(a, a._handle({"kind": "mention", "app": "ないアプリ", "text": "x"}))
     assert a.items[-1][1]["kind"] == "error"
-    assert a.peer_apps() == ["論文"]
+    assert a.peer_apps() == [{"name": "論文", "icon": "", "color": ""}]
     t = peers.request_text("テーマ分析", "m1", "こんにちは", 1, user=True)
     assert peers.parse(t)[1]["user"] == "1" and "利用者" in t
 
@@ -223,3 +223,14 @@ def test_peer_log(tmp_path, monkeypatch):
     log = b.peer_log("r9")
     assert [x["kind"] for x in log] == ["assistant", "assistant"] and log[-1]["blocks"][0]["text"] == "直しました"
     assert b.peer_log("ない") == []
+
+
+def test_history_ask_result(tmp_path):
+    c = _chat(tmp_path, "論文")
+    a = c._history_items(Msg("assistant", [{"type": "tool_use", "id": "tu1", "name": "mcp__apps__ask_app",
+                                             "input": {"app": "テーマ分析", "text": "図を直して"}}]))
+    assert a[-1]["kind"] == "peer_out"
+    r = c._history_items(Msg("user", [{"type": "tool_result", "tool_use_id": "tu1",
+                                        "content": [{"type": "text", "text": "「テーマ分析」の答え：\n直しました"}]}]))
+    assert r[-1] == {"kind": "peer_back", "from": "テーマ分析", "id": "", "text": "直しました"}
+    assert c._history_items(Msg("user", [{"type": "tool_result", "tool_use_id": "other", "content": "x"}]))[-1]["kind"] == "tool_results"

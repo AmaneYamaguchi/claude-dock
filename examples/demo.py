@@ -49,9 +49,11 @@ def main() -> None:
     ap.add_argument("--comments", type=Path, help="コメントの置き場（既定は <作業場所>/.claude-dock/comments.jsonl）")
     ap.add_argument("--peer", help="アプリどうしの会話での名前（付けると一覧に載り，ほかのアプリに頼める）")
     ap.add_argument("--cwd", type=Path, help="会話の作業場所（既定はこのリポジトリ）")
+    ap.add_argument("--icon", default="", help="欄のアイコンの文字（既定は名前の頭 2 文字）")
+    ap.add_argument("--color", default="", help="欄のアイコンの色（CSS の色）")
     a = ap.parse_args()
     config = DockConfig(cwd=(a.cwd or Path(__file__).resolve().parents[1]).resolve(), app_name="claude-dock の見本のアプリ",
-                        comments=a.comments or True, peer_name=a.peer)
+                        comments=a.comments or True, peer_name=a.peer, peer_icon=a.icon, peer_color=a.color)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
