@@ -3,6 +3,7 @@ name = "claude-dock"
 version = "0.1.0"
 description = "自作の Web アプリの画面に Claude Code（Claude Agent SDK）の会話の欄を置く部品"
 authors = [{name = "AmaneYamaguchi"}]
+license = "MIT"
 requires-python = ">= 3.11"
 dependencies = ["claude-agent-sdk>=0.2.176,<0.3"]
 
