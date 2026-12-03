@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from claude_dock import DockConfig
-from claude_dock.httpserver import handle_get, handle_post
+from claude_dock.httpserver import handle_get, handle_post, register
 
 PAGE = """<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -47,9 +47,11 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8790)
     ap.add_argument("--comments", type=Path, help="コメントの置き場（既定は <作業場所>/.claude-dock/comments.jsonl）")
+    ap.add_argument("--peer", help="アプリどうしの会話での名前（付けると一覧に載り，ほかのアプリに頼める）")
+    ap.add_argument("--cwd", type=Path, help="会話の作業場所（既定はこのリポジトリ）")
     a = ap.parse_args()
-    config = DockConfig(cwd=Path(__file__).resolve().parents[1], app_name="claude-dock の見本のアプリ",
-                        comments=a.comments or True)
+    config = DockConfig(cwd=(a.cwd or Path(__file__).resolve().parents[1]).resolve(), app_name="claude-dock の見本のアプリ",
+                        comments=a.comments or True, peer_name=a.peer)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -73,7 +75,9 @@ def main() -> None:
                 self.send_error(HTTPStatus.NOT_FOUND)
 
     print(f"http://127.0.0.1:{a.port}/")
-    ThreadingHTTPServer(("127.0.0.1", a.port), Handler).serve_forever()
+    srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    register(config, a.port)
+    srv.serve_forever()
 
 
 if __name__ == "__main__":

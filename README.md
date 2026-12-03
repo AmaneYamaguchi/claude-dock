@@ -62,6 +62,21 @@ CONFIG = DockConfig(cwd=REPO, ..., comments=True)  # 置き場は既定の <作�
 - 状態：未回収 → 確認待ち（Claude が応えた）→ 済み（人が押す）．人が返事を書くと未回収に戻る
 - 外から招いた人にコメントだけ許すときは `handle_get(..., allow_comment=...)`
 
+## アプリどうしの会話
+
+```python
+CONFIG = DockConfig(cwd=REPO, ..., peer_name="論文")  # ほかのアプリはこの名前で頼む
+register(CONFIG, port)  # サーバーを起動したときに一覧に載せる（claude_dock.httpserver.register）
+```
+
+- 同じ PC で動いているアプリは `~/.cache/claude-dock/apps/<名前>.json`（本人だけ読める）に名前・URL・合言葉を載せる
+- 各アプリの Claude は道具 `mcp__apps__list_apps`・`mcp__apps__ask_app(app, text)` を持つ．頼むと相手の会話に発言として入り，
+  相手が終えるまで（最大 10 分）待って，相手の最後の返事が結果になる．間に合わなければ，後から結果が会話に届く
+- 両方の欄にやりとり（→ 頼んだこと，← 頼み・結果）が出る．頼まれた側が利用者と話している最中なら，終わるまで待つ
+- 頼みの往復は 2 段まで．相手の答えを待っている最中に，その相手から頼まれたら断る（待ち合って止まらないように）
+- 受け口（`/claude-dock/api/peer`・`/peer-result`）はこの PC から，合言葉が合うときだけ受ける
+- 見本：`examples/demo.py --peer 見本A --cwd <場所> --port 8791` と `--peer 見本B ... --port 8792` を立て，見本A に「見本B に〜と頼んで」
+
 ## 運用：各リポジトリに submodule として入れる
 
 ```sh

@@ -23,6 +23,8 @@
 - POST /api/chat              画面からの操作（prompt・answer・interrupt・mode・new・resume・copy）
 - GET  /claude-dock/comments.js  コメントの部品（<claude-comments>）
 - GET  /claude-dock/api/comments?page=&rev=  コメントの一覧（rev が今と同じなら {"same": true} だけ返す）．DockConfig.comments を有効にしたときだけ
+- POST /claude-dock/api/peer         ほかのアプリの Claude からの頼み（この PC から，合言葉 X-Dock-Token が合うときだけ）
+- POST /claude-dock/api/peer-result  頼んだことの結果（同じ）
 - POST /claude-dock/api/comments  コメントの操作（add・edit・reply・state・delete）．書いた人は接続元で決める（who=）
 
 使ってよい接続元は allow で決める（既定はこの PC と Tailscale だけ．Claude はこの PC で道具を使うので，同じ LAN の他の人には開かない）．
@@ -35,6 +37,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import secrets
 from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
@@ -47,6 +50,8 @@ from claude_dock.session import DockConfig, get_chat
 
 API = "/api/chat"
 COMMENTS = "/claude-dock/api/comments"  # アプリの道とぶつからないように，部品の道の下に置く
+PEER = "/claude-dock/api/peer"
+PEER_RESULT = "/claude-dock/api/peer-result"
 STATIC_PREFIX = "/claude-dock/"
 STATIC = Path(__file__).resolve().parent / "static"
 _TAILSCALE = ipaddress.ip_network("100.64.0.0/10")  # Tailscale（CGNAT の範囲）
@@ -108,10 +113,36 @@ def _default_who(h: BaseHTTPRequestHandler) -> dict:
     return default_who(h.client_address[0])
 
 
+def register(config: DockConfig, port: int) -> None:
+    """アプリどうしの会話の一覧にこのアプリを載せる（DockConfig.peer_name があるとき．サーバーを起動したときに呼ぶ）．
+    呼ばなくても，画面から最初に欄やコメントの道が呼ばれたときに載る．"""
+    if config.peer_name:
+        get_chat(config).register_peer(port)
+
+
+def _register(h: BaseHTTPRequestHandler, config: DockConfig) -> None:
+    if config.peer_name:
+        register(config, h.server.server_address[1])
+
+
+def _peer_ok(h: BaseHTTPRequestHandler, config: DockConfig) -> bool:
+    """ほかのアプリからの送りか：この PC から，合言葉が合う．"""
+    try:
+        ip = ipaddress.ip_address(h.client_address[0])
+    except ValueError:
+        return False
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    token = get_chat(config).peer_token if config.peer_name else None
+    got = h.headers.get("X-Dock-Token") or ""
+    return bool(ip.is_loopback and token and secrets.compare_digest(got, token))
+
+
 def handle_get(h: BaseHTTPRequestHandler, config: DockConfig, allow: Allow = _default_allow,
                allow_comment: Allow | None = None, who: Who = _default_who) -> bool:
     """会話の欄・コメントの GET なら答えて True．ほかの道なら何もせず False．"""
     url = urlparse(h.path)
+    if url.path.startswith((STATIC_PREFIX, API)):
+        _register(h, config)
     if url.path == COMMENTS and config.comments_path:
         if not (allow_comment or allow)(h):
             h.send_error(HTTPStatus.FORBIDDEN)
@@ -201,6 +232,16 @@ def handle_post(h: BaseHTTPRequestHandler, config: DockConfig, allow: Allow = _d
                 allow_comment: Allow | None = None, who: Who = _default_who) -> bool:
     """会話の欄・コメントへの POST なら受けて True．ほかの道なら何もせず False．"""
     path = urlparse(h.path).path
+    if path in (PEER, PEER_RESULT):
+        data = _body(h, _peer_ok(h, config))
+        if data is None:
+            return True
+        chat = get_chat(config)
+        (chat.peer_request if path == PEER else chat.peer_result)(data)
+        _json(h, {"ok": True})
+        return True
+    if path.startswith((STATIC_PREFIX, API)):
+        _register(h, config)
     if path == COMMENTS and config.comments_path:
         data = _body(h, (allow_comment or allow)(h))
         if data is None:

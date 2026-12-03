@@ -1,0 +1,171 @@
+import asyncio
+import json
+import os
+import threading
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from claude_dock import DockConfig, peers, session
+from claude_dock import httpserver as hs
+
+
+@pytest.fixture(autouse=True)
+def apps_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(peers, "APPS", tmp_path / "apps")
+    monkeypatch.setattr(session, "live_sessions", lambda: set())
+
+
+def test_registry(tmp_path):
+    tok = peers.register("論文", "http://127.0.0.1:8800/", "/x")
+    f = tmp_path / "apps" / "論文.json"
+    assert oct(f.stat().st_mode & 0o777) == "0o600" and oct((tmp_path / "apps").stat().st_mode & 0o777) == "0o700"
+    a = peers.apps()["論文"]
+    assert a["url"] == "http://127.0.0.1:8800" and a["token"] == tok and a["pid"] == os.getpid()
+    (tmp_path / "apps" / "dead.json").write_text(json.dumps({"name": "dead", "url": "u", "token": "t", "pid": 2**22 + 7, "cwd": "/"}))
+    assert set(peers.apps()) == {"論文"}  # 止まったアプリは出さない
+    peers.unregister("論文", "違う合言葉")
+    assert "論文" in peers.apps()
+    peers.unregister("論文", tok)
+    assert peers.apps() == {}
+
+
+def test_parse():
+    t = peers.request_text("論文", "ab12", "図 2 を直して", 1)
+    assert peers.parse(t) == (peers.TAG_IN, {"from": "論文", "id": "ab12", "depth": "1"}, "図 2 を直して")
+    assert peers.parse(peers.result_text("テーマ分析", "ab12", "直した\n2 行目"))[2] == "直した\n2 行目"
+    assert peers.parse("ふつうの発言") is None
+
+
+class FakeChat:
+    peer_token = "secret"
+
+    def __init__(self):
+        self.got = []
+
+    def register_peer(self, port):
+        pass
+
+    def peer_request(self, data):
+        self.got.append(("req", data))
+
+    def peer_result(self, data):
+        self.got.append(("res", data))
+
+
+def test_peer_endpoint(monkeypatch):
+    fake = FakeChat()
+    monkeypatch.setattr(hs, "get_chat", lambda config: fake)
+    config = DockConfig(cwd="/x", peer_name="テーマ分析")
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            if not hs.handle_post(self, config):
+                self.send_error(404)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_port}"
+
+    def call(path, token):
+        req = urllib.request.Request(base + path, data=b'{"from": "a", "id": "1", "text": "x"}',
+                                     headers={"Content-Type": "application/json", **({"X-Dock-Token": token} if token else {})})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    try:
+        assert call("/claude-dock/api/peer", None) == 403
+        assert call("/claude-dock/api/peer", "wrong") == 403
+        assert call("/claude-dock/api/peer", "secret") == 200
+        assert call("/claude-dock/api/peer-result", "secret") == 200
+        assert [k for k, _ in fake.got] == ["req", "res"]
+    finally:
+        srv.shutdown()
+
+
+def _chat(tmp_path, name):
+    return session.Chat(DockConfig(cwd=tmp_path / name, peer_name=name, saved=tmp_path / "s.json"))
+
+
+def _run(chat, coro):
+    return asyncio.run_coroutine_threadsafe(coro, chat.loop).result(10)
+
+
+def test_ask_and_answer(tmp_path, monkeypatch):
+    a = _chat(tmp_path, "論文")
+    peers.register("テーマ分析", "http://127.0.0.1:1", "/t")
+    sent = []
+
+    def fake_post(app, path, body, timeout=10):  # 相手は受け取ったらすぐ答える
+        sent.append((app["name"], path, body))
+        threading.Timer(0.1, a.peer_result, args=({"from": "テーマ分析", "id": body["id"], "text": "図 2 を直した"},)).start()
+        return {"ok": True}
+
+    monkeypatch.setattr(peers, "post", fake_post)
+    ans = _run(a, a._ask("テーマ分析", "図 2 の色を論文に合わせて"))
+    assert ans.endswith("図 2 を直した") and sent[0][1] == "/claude-dock/api/peer" and sent[0][2]["depth"] == 1
+    kinds = [it["kind"] for _, it, _ in a.items]
+    assert "peer_out" in kinds and "peer_back" in kinds
+    assert "動いていない" in _run(a, a._ask("ないアプリ", "x"))
+    assert "動いていない" in _run(a, a._ask("論文", "自分には頼めない"))
+
+
+def test_serve_request(tmp_path, monkeypatch):
+    b = _chat(tmp_path, "テーマ分析")
+    peers.register("論文", "http://127.0.0.1:1", "/p")
+    sent, replies = [], []
+
+    shown = []
+
+    async def fake_send(text, show=None):
+        sent.append(text)
+        shown.append(show)
+        b.busy = True
+        return True
+
+    monkeypatch.setattr(b, "_send", fake_send)
+    monkeypatch.setattr(peers, "post", lambda app, path, body, timeout=10: replies.append((app["name"], path, body)) or {})
+    _run(b, b._peer_request({"from": "論文", "id": "r1", "text": "図 2 を直して", "depth": 1}))
+    _run(b, b._peer_request({"from": "論文", "id": "r2", "text": "次の頼み", "depth": 1}))
+    assert len(sent) == 1 and peers.parse(sent[0])[1]["id"] == "r1"  # 二つ目は会話が空くまで待つ
+    assert shown[0]["kind"] == "peer_in" and shown[0]["text"] == "図 2 を直して"  # 欄には会話につないだ後に出す
+    assert any("頼みが届きました" in (it.get("text") or "") for _, it, _ in b.items)
+    b.turn_text = "直した"
+    b.busy = False
+    _run(b, b._turn_done(False))
+    assert replies[0][1:] == ("/claude-dock/api/peer-result", {"from": "テーマ分析", "id": "r1", "text": "直した"})
+    assert len(sent) == 2 and b.serving["id"] == "r2"
+    # 往復の上限と，待ち合い
+    _run(b, b._peer_request({"from": "論文", "id": "r3", "text": "x", "depth": peers.MAX_DEPTH + 1}))
+    assert "受け付けなかった" in replies[-1][2]["text"]
+    b.waiting_on["w"] = "論文"
+    _run(b, b._peer_request({"from": "論文", "id": "r4", "text": "x", "depth": 1}))
+    assert "待っている最中" in replies[-1][2]["text"]
+
+
+def test_depth_limit(tmp_path, monkeypatch):
+    a = _chat(tmp_path, "論文")
+    peers.register("テーマ分析", "http://127.0.0.1:1", "/t")
+    a.serving = {"from": "x", "id": "1", "depth": peers.MAX_DEPTH}
+    assert "段を超える" in _run(a, a._ask("テーマ分析", "さらに頼む"))
+
+
+def test_history_items(tmp_path):
+    c = _chat(tmp_path, "論文")
+
+    class M:
+        def __init__(self, role, content):
+            self.message, self.type = {"role": role, "content": content}, role
+
+    got = c._history_items(M("user", peers.request_text("テーマ分析", "i1", "頼み", 1)))
+    assert got == [{"kind": "peer_in", "from": "テーマ分析", "id": "i1", "text": "頼み"}]
+    out = c._history_items(M("assistant", [{"type": "tool_use", "name": "mcp__apps__ask_app", "input": {"app": "テーマ分析", "text": "直して"}}]))
+    assert out[-1] == {"kind": "peer_out", "to": "テーマ分析", "text": "直して"}
