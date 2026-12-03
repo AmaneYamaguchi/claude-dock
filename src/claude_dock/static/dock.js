@@ -422,7 +422,7 @@ class ClaudeDock extends HTMLElement {
     this.#fit();
   }
 
-  // 候補の選びを ↑↓ で動かす
+  // 候補の選びを ←→（↑↓）で動かす
   #moveMention(d) {
     const bs = [...this.$.mention.querySelectorAll("button")];
     if (!bs.length) return;
@@ -654,8 +654,11 @@ class ClaudeDock extends HTMLElement {
       this.#fit();
       return;
     }
-    if (!this.$.mention.hidden) {  // @ の候補：↑↓ で選び，Enter・Tab で決め，Esc で閉じる
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); this.#moveMention(e.key === "ArrowDown" ? 1 : -1); return; }
+    if (!this.$.mention.hidden) {  // @ の候補（横に並ぶ）：←→（↑↓ でも）で選び，Enter・Tab で決め，Esc で閉じる
+      const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (step && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && this.$.mention.querySelector("button")) {
+        e.preventDefault(); this.#moveMention(step); return;
+      }
       if (e.key === "Escape") { e.preventDefault(); this.$.mention.hidden = true; return; }
       if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
         const b = this.$.mention.querySelector("button.on");
