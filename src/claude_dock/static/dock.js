@@ -34,6 +34,7 @@ const T = {
   perm: "許可の確認", allow: "許可する", always: "いつも許可", deny: "断る", modeLabel: "許可：",
   answered: { allow: "許可した", always: "いつも許可にした", deny: "断った" },
   peerOut: (a) => `→ 「${a}」に頼んだこと`, peerIn: (a) => `← 「${a}」からの頼み`, peerBack: (a) => `← 「${a}」からの結果`,
+  noApps: "話しかけられるほかのアプリが動いていません", noMatch: "その名前のアプリはありません",
   peerInUser: (a) => `← 「${a}」の欄から（利用者）`, trace: "経過", traceTitle: "相手のアプリの Claude がこの件でしたこと（発言と使った道具）を見る",
   traceNone: "経過は見つかりませんでした（相手の会話が切り替わったか，まだ終わっていません）", traceLoading: "読み込んでいます…",
   placeholder: "/ で入力　Enter で送信　Shift+Enter で改行",  // キーボードのある端末
@@ -111,6 +112,7 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 .mention { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 8px 0; }
 .mention button { padding: 1px 8px; border-radius: 10px; font-size: 12px; background: hsl(var(--h) 70% 92%); border-color: hsl(var(--h) 50% 75%); }
 .mention button.on { outline: 2px solid hsl(var(--h) 60% 45%); }
+.mention .none { color: var(--dock-muted); font-size: 12px; }
 /* ほかのアプリとのやりとり（→ 頼んだこと，← 頼まれたこと・結果） */
 .log .peer { border: 1px solid #c4b5fd; background: #f5f3ff; border-radius: 8px; padding: 6px 10px; font-size: 13px; overflow-wrap: anywhere; line-height: 1.5; }
 .log .peer.out { align-self: flex-end; max-width: 92%; border-color: #a5b4fc; background: #eef2ff; }
@@ -388,14 +390,17 @@ class ClaudeDock extends HTMLElement {
   }
 
   // 先頭に「@」を打っている間，アプリの候補を入力欄の上に出す
-  #suggest() {
+  async #suggest() {
     const m = this.$.text.value.match(/^@(\S*)$/);
     const box = this.$.mention;
     if (!m) { box.hidden = true; return; }
-    if (!this.peerApps) this.#loadApps().then(() => this.#suggest());
+    if (!m[1] || !this.peerApps) await this.#loadApps();  // 「@」を打つたびに取り寄せ直す（後から起動したアプリも出す）
+    if (this.$.text.value !== m[0]) return;  // 取り寄せている間に打ち変わった
     const hits = (this.peerApps || []).filter((a) => a.startsWith(m[1]));
-    box.hidden = !hits.length;
-    box.innerHTML = hits.map((a, i) => `<button data-app="${escH(a)}" class="${i ? "" : "on"}" style="--h:${hue(a)}">@${escH(a)}</button>`).join("");
+    box.hidden = false;
+    box.innerHTML = hits.length
+      ? hits.map((a, i) => `<button data-app="${escH(a)}" class="${i ? "" : "on"}" style="--h:${hue(a)}">@${escH(a)}</button>`).join("")
+      : `<span class="none">${(this.peerApps || []).length ? T.noMatch : T.noApps}</span>`;
   }
 
   #pick(app) {
