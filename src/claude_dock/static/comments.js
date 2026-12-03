@@ -2,7 +2,7 @@
 //
 //   <script type="module" src="/claude-dock/comments.js"></script>
 //   <claude-comments page="定義"></claude-comments>
-//   <section data-comment-key="theme1.definition">…</section>   ← コメントを付けられる所に印を付ける
+//   <section data-comment-key="theme1.definition" data-comment-label="テーマ 1・定義">…</section>   ← コメントを付けられる所に印（label は見出し．無ければ key）
 //
 // 付け方
 //   - 印の付いた所の中で文字を選ぶ → そばに出る 💬 を押す（選んだ文字へのコメント．textarea・input の中の選択も使える）
@@ -11,7 +11,10 @@
 //   - コメントのある所の右上に件数の札（未回収は黄，Claude が応えて確認待ちは青）．押すとやりとりの欄が開く
 //   - 選んだ文字には色が付く（CSS Custom Highlight API．textarea の中には付かない）
 //   - 「回収 n」は Claude の回収待ちの数（アプリ全体）．押すと同じ画面か親の画面の <claude-dock> に「コメントを回収して」を送る
-// 属性：api（既定 /api/comments），page（ページの名前．コメントはページごと），poll（読み直す間隔のミリ秒，既定 4000）
+// 属性：api（既定 /claude-dock/api/comments），page（ページの名前．コメントはページごと），poll（読み直す間隔のミリ秒，既定 4000），
+//       no-tools（左下の「コメント」「回収」を出さない．アプリが自前のボタンから compose()・collect() を呼ぶとき）
+// プロパティ・メソッド：items（このページのコメント），pending（アプリ全体の回収待ちの数），compose({key, quote?, start?})，collect()
+// 知らせ："claude-comments-change"（detail: {items, pending}．読み直して変わったとき）
 // 位置は CSS で外から変えられる（claude-comments { left: auto; right: 16px } など．既定は左下）
 
 const T = {
@@ -22,6 +25,7 @@ const T = {
   states: { open: "未回収", review: "確認待ち", done: "済み" },
   done: "済みにする", reopen: "開き直す", edit: "直す", del: "消す", close: "閉じる", delAsk: "このコメントを消しますか？",
   fail: (s) => `書けませんでした（${s}）`, noDock: "Claude の欄が見つかりません",
+  askName: "コメントに付ける名前を入れてください", guest: "共著者",
 };
 
 const STYLE = `
@@ -101,7 +105,7 @@ class ClaudeComments extends HTMLElement {
     this.$.pop.addEventListener("input", (e) => { if (e.target.tagName === "TEXTAREA") this.#grow(e.target); });
   }
 
-  get api() { return this.getAttribute("api") || "/api/comments"; }
+  get api() { return this.getAttribute("api") || "/claude-dock/api/comments"; }
   get page() { return this.getAttribute("page") || ""; }
 
   connectedCallback() {
@@ -155,7 +159,9 @@ class ClaudeComments extends HTMLElement {
   }
 
   async op(data) {
-    const r = await fetch(this.api, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ page: this.page, ...data }) }).catch(() => null);
+    const name = this.#guestName();
+    const r = await fetch(this.api, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ page: this.page, ...(name ? { name } : {}), ...data }) }).catch(() => null);
     if (!r || !r.ok) {
       const msg = r ? ((await r.json().catch(() => ({}))).error || r.status) : "-";
       this.$.pop.insertAdjacentHTML("beforeend", `<div class="err">${escH(T.fail(msg))}</div>`);
@@ -164,6 +170,19 @@ class ClaudeComments extends HTMLElement {
     const c = (await r.json()).comment;
     await this.load(true);
     return c;
+  }
+
+  // 外から招いた人は，名前を一度聞いて覚える（書いた人として出す）
+  #guestName() {
+    if (this.me?.kind !== "guest") return "";
+    let nm = "";
+    try { nm = localStorage.getItem("claude-comments.name") || ""; } catch { /* 覚えられない環境 */ }
+    if (!nm) {
+      nm = (prompt(T.askName) || "").trim() || T.guest;
+      try { localStorage.setItem("claude-comments.name", nm); } catch { /* 覚えられない環境 */ }
+    }
+    this.me = { ...this.me, name: nm };
+    return nm;
   }
 
   // ---- 付ける ----
@@ -232,6 +251,8 @@ class ClaudeComments extends HTMLElement {
     this.$.collect.textContent = T.collect(n);
     this.$.collect.classList.toggle("has", n > 0);
     this.$.collect.hidden = !this.#dock();
+    this.shadowRoot.querySelector(".tools").hidden = this.hasAttribute("no-tools");
+    this.dispatchEvent(new CustomEvent("claude-comments-change", { detail: { items: this.items, pending: n } }));
     const by = {};
     for (const c of this.#active()) (by[c.key] ??= []).push(c);
     this.$.badges.innerHTML = Object.entries(by).map(([k, cs]) =>
@@ -313,7 +334,8 @@ class ClaudeComments extends HTMLElement {
       ? `<div class="c">${this.draft.quote ? `<div class="q">「${escH(this.draft.quote.slice(0, 80))}」</div>` : ""}<textarea class="new" placeholder="${T.newPh}"></textarea></div>` : "";
     const fresh = this.$.pop.querySelector("textarea.new")?.value || "";  // 書きかけは描き直しても残す
     const replies = Object.fromEntries([...this.$.pop.querySelectorAll("textarea.reply")].map((x) => [x.closest(".c").dataset.id, x.value]));
-    this.$.pop.innerHTML = `<div class="head"><span>${escH(key)}</span><button data-a="close">${T.close}</button></div>${draft}` + cs.map((c) => `
+    const label = this.#el(key)?.dataset.commentLabel || key;
+    this.$.pop.innerHTML = `<div class="head"><span>${escH(label)}</span><button data-a="close">${T.close}</button></div>${draft}` + cs.map((c) => `
       <div class="c ${c.state}" data-id="${escH(c.id)}">
         ${c.quote ? `<div class="q" data-a="flash">「${escH(c.quote.length > 80 ? c.quote.slice(0, 80) + "…" : c.quote)}」</div>` : ""}
         ${msg(c.by, c.t, c.text, "")}

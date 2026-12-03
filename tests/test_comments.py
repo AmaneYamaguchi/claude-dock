@@ -110,26 +110,59 @@ def test_http(server):
     base, flags, _ = server
     req = urllib.request.urlopen(base + "/claude-dock/comments.js", timeout=5)
     assert req.status == 200 and b"claude-comments" in req.read()
-    st, d = call(base + "/api/comments?page=p")
+    st, d = call(base + "/claude-dock/api/comments?page=p")
     assert st == 200 and d["items"] == [] and d["me"] == ME
-    st, d = call(base + "/api/comments", {"op": "add", "page": "p", "key": "k", "text": "hi"})
+    st, d = call(base + "/claude-dock/api/comments", {"op": "add", "page": "p", "key": "k", "text": "hi"})
     assert st == 200 and d["comment"]["by"] == ME
     cid = d["comment"]["id"]
-    st, d = call(base + "/api/comments?page=p")
+    st, d = call(base + "/claude-dock/api/comments?page=p")
     rev = d["rev"]
     assert [x["id"] for x in d["items"]] == [cid] and d["pending"] == 1
-    assert call(base + f"/api/comments?page=p&rev={rev}")[1] == {"rev": rev, "same": True}
-    st, d = call(base + "/api/comments", {"op": "reply", "id": cid, "text": "ok", "as": "claude"})
+    assert call(base + f"/claude-dock/api/comments?page=p&rev={rev}")[1] == {"rev": rev, "same": True}
+    st, d = call(base + "/claude-dock/api/comments", {"op": "reply", "id": cid, "text": "ok", "as": "claude"})
     assert d["comment"]["replies"][0]["by"] == cm.CLAUDE
-    assert call(base + "/api/comments", {"op": "nope", "id": cid})[0] == 400
-    assert call(base + "/api/comments", {"op": "reply", "id": "zzz", "text": "x"})[0] == 404
-    assert call(base + "/api/comments", {"op": "add", "key": "k", "text": "x"}, {"Origin": "https://evil.example"})[0] == 403
+    assert call(base + "/claude-dock/api/comments", {"op": "nope", "id": cid})[0] == 400
+    assert call(base + "/claude-dock/api/comments", {"op": "reply", "id": "zzz", "text": "x"})[0] == 404
+    assert call(base + "/claude-dock/api/comments", {"op": "add", "key": "k", "text": "x"}, {"Origin": "https://evil.example"})[0] == 403
     # 外から招いた人：コメントは書けるが Claude としては書けない
     flags["chat"] = False
-    st, d = call(base + "/api/comments", {"op": "reply", "id": cid, "text": "guest", "as": "claude"})
+    st, d = call(base + "/claude-dock/api/comments", {"op": "reply", "id": cid, "text": "guest", "as": "claude"})
     assert st == 200 and d["comment"]["replies"][-1]["by"] == ME
     flags["comment"] = False
-    assert call(base + "/api/comments?page=p")[0] == 403
-    assert call(base + "/api/comments", {"op": "add", "key": "k", "text": "x"})[0] == 403
+    assert call(base + "/claude-dock/api/comments?page=p")[0] == 403
+    assert call(base + "/claude-dock/api/comments", {"op": "add", "key": "k", "text": "x"})[0] == 403
     # コメントを使わないアプリでは，道はアプリへ
-    assert call(base + "/api/comments", headers={"X-Off": "1"})[0] == 404
+    assert call(base + "/claude-dock/api/comments", headers={"X-Off": "1"})[0] == 404
+
+
+def test_import_items(tmp_path):
+    s = cm.CommentStore(tmp_path / "c.jsonl")
+    old = [{"id": "abc12345", "page": "定義", "key": "t1|f:definition", "text": "古い", "quote": "含む", "start": 3,
+            "by": ME, "t": 1000.0, "replies": [{"by": cm.CLAUDE, "t": 1100.0, "text": "直した"}], "state": "done"},
+           {"id": "def67890", "page": "定義", "key": "t1|sec:title", "text": "未回収", "by": OTHER, "t": 1200.0, "replies": [], "state": "open"}]
+    assert s.import_items(old) == 2
+    assert s.import_items(old) == 0  # 同じ id は飛ばす
+    a, b = s.list()
+    assert (a["id"], a["state"], a["quote"], a["t"], a["replies"][0]["t"]) == ("abc12345", "done", "含む", 1000.0, 1100.0)
+    assert b["state"] == "open" and [x["id"] for x in s.pending()] == ["def67890"]
+
+
+def test_guest_name(tmp_path):
+    config = DockConfig(cwd=tmp_path, comments=True)
+    guest = {"name": "招いた人", "kind": "guest"}
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            hs.handle_post(self, config, allow=lambda h: False, allow_comment=lambda h: True, who=lambda h: guest)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        st, d = call(f"http://127.0.0.1:{srv.server_port}/claude-dock/api/comments",
+                     {"op": "add", "key": "k", "text": "x", "name": "山田", "as": "claude"})
+        assert st == 200 and d["comment"]["by"] == {"name": "山田", "kind": "guest"}
+    finally:
+        srv.shutdown()

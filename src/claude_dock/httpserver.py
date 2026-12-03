@@ -22,8 +22,8 @@
 - GET  /api/chat/history?id=  前の会話を読むだけ
 - POST /api/chat              画面からの操作（prompt・answer・interrupt・mode・new・resume・copy）
 - GET  /claude-dock/comments.js  コメントの部品（<claude-comments>）
-- GET  /api/comments?page=&rev=  コメントの一覧（rev が今と同じなら {"same": true} だけ返す）．DockConfig.comments を有効にしたときだけ
-- POST /api/comments          コメントの操作（add・edit・reply・state・delete）．書いた人は接続元で決める（who=）
+- GET  /claude-dock/api/comments?page=&rev=  コメントの一覧（rev が今と同じなら {"same": true} だけ返す）．DockConfig.comments を有効にしたときだけ
+- POST /claude-dock/api/comments  コメントの操作（add・edit・reply・state・delete）．書いた人は接続元で決める（who=）
 
 使ってよい接続元は allow で決める（既定はこの PC と Tailscale だけ．Claude はこの PC で道具を使うので，同じ LAN の他の人には開かない）．
 コメントを読み書きしてよい接続元は allow_comment で別に決める（既定は allow と同じ．外から招いた人にコメントだけ許すときなど）．
@@ -46,7 +46,7 @@ from claude_dock.identity import who as default_who
 from claude_dock.session import DockConfig, get_chat
 
 API = "/api/chat"
-COMMENTS = "/api/comments"
+COMMENTS = "/claude-dock/api/comments"  # アプリの道とぶつからないように，部品の道の下に置く
 STATIC_PREFIX = "/claude-dock/"
 STATIC = Path(__file__).resolve().parent / "static"
 _TAILSCALE = ipaddress.ip_network("100.64.0.0/10")  # Tailscale（CGNAT の範囲）
@@ -112,8 +112,6 @@ def handle_get(h: BaseHTTPRequestHandler, config: DockConfig, allow: Allow = _de
                allow_comment: Allow | None = None, who: Who = _default_who) -> bool:
     """会話の欄・コメントの GET なら答えて True．ほかの道なら何もせず False．"""
     url = urlparse(h.path)
-    if url.path.startswith(STATIC_PREFIX):
-        return _static(h, url.path[len(STATIC_PREFIX):]) or (h.send_error(HTTPStatus.NOT_FOUND) or True)
     if url.path == COMMENTS and config.comments_path:
         if not (allow_comment or allow)(h):
             h.send_error(HTTPStatus.FORBIDDEN)
@@ -127,6 +125,8 @@ def handle_get(h: BaseHTTPRequestHandler, config: DockConfig, allow: Allow = _de
             page = q.get("page", [None])[0]
             _json(h, {"rev": rev, "items": store.list(page), "pending": len(store.pending()), "me": who(h)})
         return True
+    if url.path.startswith(STATIC_PREFIX):
+        return _static(h, url.path[len(STATIC_PREFIX):]) or (h.send_error(HTTPStatus.NOT_FOUND) or True)
     if url.path != API and not url.path.startswith(API + "/"):
         return False
     if not allow(h):
@@ -206,6 +206,8 @@ def handle_post(h: BaseHTTPRequestHandler, config: DockConfig, allow: Allow = _d
         if data is None:
             return True
         by = CLAUDE if data.get("as") == "claude" and allow(h) else who(h)  # Claude として書けるのは会話の欄を使える接続元だけ
+        if by.get("kind") == "guest" and data.get("name"):  # 外から招いた人は名乗った名前で（画面で一度聞く）
+            by = {**by, "name": str(data["name"]).strip()[:40] or by.get("name")}
         kw = {k: data.get(k) for k in ("id", "page", "key", "quote", "start", "text", "state", "note", "i")}
         try:
             c = get_store(config.comments_path).apply(str(data.get("op")), by, **kw)

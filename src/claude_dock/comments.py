@@ -115,6 +115,26 @@ class CommentStore:
             self._load()
             return self.items.get(ev["id"])
 
+    def import_items(self, items: list[dict]) -> int:
+        """ほかの仕組みのコメントを取り込む（list() と同じ形．時刻と id はそのまま．同じ id がすでにあれば飛ばす）．取り込んだ数を返す．"""
+        n = 0
+        with self._lock:
+            self._load()
+            for c in items:
+                if c["id"] in self.items:
+                    continue
+                t = float(c.get("t") or time.time())
+                self._write({"op": "add", "at": t, "by": c["by"], "id": c["id"], "page": c.get("page", ""), "key": c["key"],
+                             "text": c["text"], **({"quote": c["quote"], "start": int(c.get("start") or 0)} if c.get("quote") else {})})
+                for r in c.get("replies", []):
+                    self._write({"op": "reply", "at": float(r.get("t") or t), "by": r["by"], "id": c["id"], "text": r["text"]})
+                if c.get("state", "open") != "open" or c.get("replies"):
+                    self._write({"op": "state", "at": t, "by": c["by"], "id": c["id"], "state": c.get("state", "open")})
+                n += 1
+            self._mtime = None
+            self._load()
+        return n
+
     def _write(self, ev: dict) -> None:
         if not self.path.parent.exists():
             self.path.parent.mkdir(parents=True)
@@ -176,7 +196,7 @@ def claude_note(path: Path) -> str:
     return f"""
 ## 画面のコメント
 利用者はアプリの画面の要素や文字にコメントを付けられる（page＝ページ，key＝ページの中の場所，quote＝選んだ文字）．
-「コメントを回収して」と言われたら（画面の回収のボタンでも送られる）:
+「コメントを回収して（ページ: …）」と言われたら（画面のコメントの回収のボタンで送られる）:
 1. `{cmd} pending` で回収待ちを読む（Claude がまだ応えていないもの．返事の流れ replies も入っている）
 2. 一件ずつ，直せるものは直し（ファイルや設定を変える），`{cmd} reply <id> "<したこと・答え>"` で返事を書く（状態は確認待ち review になる）
    直さず質問で返すときも reply でよい．利用者が返事を書くと回収待ちに戻る
