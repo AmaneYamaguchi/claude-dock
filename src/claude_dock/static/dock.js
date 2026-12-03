@@ -87,6 +87,7 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 .log .a ul, .log .a ol { margin: 2px 0 6px; padding-left: 1.3em; }
 .log .a li > ul, .log .a li > ol { margin: 1px 0 2px; padding-left: 1.1em; }
 .log .a li > ul { list-style: circle; }
+.log .a a { color: #2563eb; text-decoration: underline; }
 .log .a h4 { margin: 6px 0 4px; font-size: 1em; }
 .log .a code { background: #e5e7eb; border-radius: 3px; padding: 0 3px; font-size: 0.92em; }
 .log .a pre { background: #e5e7eb; padding: 6px; border-radius: 4px; overflow: auto; white-space: pre-wrap; }
@@ -131,12 +132,29 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 
 const escH = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
+// http(s) の URL をリンクにする（ほかは文字のまま）．URL は ASCII のみ，末尾の句読点・閉じ括弧（対のないもの）は含めない
+const LINK = /\[([^\]\n]+)\]\((https?:\/\/[^\s()<>"]+)\)|(https?:\/\/[^\s<>"`*\x00-\x20\x7f-\uffff]*[^\s<>"'`*.,;:!?)\]}\x00-\x20\x7f-\uffff])/g;
+const aTag = (url, label) => `<a href="${escH(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+function linkify(t) {
+  let h = "", last = 0;
+  for (const m of t.matchAll(LINK)) {
+    h += escH(t.slice(last, m.index));
+    let end = m.index + m[0].length, url = m[3];
+    if (url && t[end] === ")" && url.split("(").length > url.split(")").length) { url += ")"; end++; }  // https://…/a_(b) の閉じ括弧
+    h += m[2] ? aTag(m[2], escH(m[1])) : aTag(url, escH(url));
+    last = end;
+  }
+  return h + escH(t.slice(last));
+}
+
 // 返事の Markdown を軽く整える（見出し・箇条書き・表・コード・太字）
 export function md(text) {
   const out = [];
   const lines = String(text).split("\n");
   let i = 0;
-  const inl = (t) => escH(t).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+  // 行内: `コード` はそのまま，[文字](URL) と裸の URL は新しいタブで開くリンクに，**太字**
+  const inl = (t) => String(t).split(/(`[^`]+`)/).map((seg, k) => k % 2 ? `<code>${escH(seg.slice(1, -1))}</code>`
+    : linkify(seg).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")).join("");
   while (i < lines.length) {
     const l = lines[i];
     if (l.startsWith("```")) {
