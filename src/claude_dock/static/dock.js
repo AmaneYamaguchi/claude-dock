@@ -100,6 +100,13 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 .log .t { color: var(--dock-muted); font-size: 12px; overflow-wrap: anywhere; }
 .log .n { color: #92400e; font-size: 12px; }
 .log .e { color: #b91c1c; font-size: 12px; }
+/* 吹き出しの行：左にアプリのアイコン（同じアプリが続くときは先頭だけ） */
+.log .row { display: flex; gap: 6px; align-items: flex-start; align-self: flex-start; max-width: 100%; min-width: 0; }
+.log .row > :not(.av) { min-width: 0; max-width: calc(100% - 32px); align-self: auto; }
+.log .row .av { flex: none; width: 26px; height: 26px; border-radius: 6px; color: #fff; font-size: 11px; font-weight: 700; letter-spacing: -.02em;
+  display: flex; align-items: center; justify-content: center; font-family: Georgia, "Times New Roman", serif; margin-top: 1px; }
+.log .row.cont .av { visibility: hidden; height: 0; }
+.log .row .peer.out { align-self: auto; }
 /* @ で話しかけたほかのアプリ：宛先の札，相手の返事の吹き出し（色はアプリごと），候補の一覧 */
 .log .u .to { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 8px; font-size: 12px; background: hsl(var(--h) 70% 88%); color: hsl(var(--h) 60% 25%); }
 .log .other { align-self: flex-start; max-width: 96%; border-radius: 10px 10px 10px 2px; padding: 6px 10px; line-height: 1.55; overflow-wrap: anywhere;
@@ -391,7 +398,11 @@ class ClaudeDock extends HTMLElement {
   // ---- @ でほかのアプリの Claude に話しかける ----
   async #loadApps() {
     const r = await fetch(`${this.api}/apps`).catch(() => null);
-    this.peerApps = r && r.ok ? await r.json() : [];
+    const list = r && r.ok ? await r.json() : [];
+    const xs = list.map((x) => typeof x === "string" ? { name: x } : x);  // 古いサーバーは名前だけ
+    this.peerApps = xs.map((x) => x.name);
+    this.appInfo = Object.fromEntries(xs.map((x) => [x.name, x]));
+    this.#refreshAvatars();
   }
 
   // 入力位置の直前が「@名前」（文中のどこでもよい）の間，アプリの候補を入力欄の上に出す
@@ -500,15 +511,52 @@ class ClaudeDock extends HTMLElement {
 
   #stat(t, busy) { this.$.stat.textContent = t; this.$.stat.classList.toggle("busy", !!busy); }
 
-  #log(cls, html) {
+  // 欄に一つ足す．speaker（アプリの名前）があれば，左にそのアプリのアイコンを付けた吹き出しの行にする
+  // （同じアプリの発言が続くときはアイコンを先頭だけに）．返すのは吹き出しそのもの（流れの途中で中身を書き換える）
+  #log(cls, html, speaker) {
     const box = this.$.log;
     const near = this.s.replay || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     const d = document.createElement("div");
     d.className = cls;
     d.innerHTML = html;
-    box.appendChild(d);
+    if (speaker) {
+      const row = document.createElement("div");
+      row.className = "row" + (this.lastSpeaker === speaker ? " cont" : "");
+      row.innerHTML = this.#avatar(speaker);
+      row.appendChild(d);
+      box.appendChild(row);
+    } else box.appendChild(d);
+    this.lastSpeaker = speaker || null;
     if (near) box.scrollTop = box.scrollHeight;
     return d;
+  }
+
+  #setSelf(it) {
+    if (it.peer === undefined) return;
+    const changed = this.self !== it.peer || this.selfInfo?.icon !== it.icon || this.selfInfo?.color !== it.color;
+    this.self = it.peer;
+    this.selfInfo = { icon: it.icon, color: it.color };
+    if (changed) this.#refreshAvatars();
+  }
+
+  // アプリのアイコン（角丸の四角に短い文字．文字と色はアプリの設定．無ければ名前の頭と名前から決まる色）
+  #info(name) {
+    const x = name === this.self ? this.selfInfo : this.appInfo?.[name];
+    return { icon: x?.icon || [...String(name)].slice(0, 2).join(""), color: x?.color || `hsl(${hue(name)} 55% 42%)` };
+  }
+
+  #avatar(name) {
+    const { icon, color } = this.#info(name);
+    return `<span class="av" data-app="${escH(name)}" title="${escH(name)}" style="background:${escH(color)}">${escH(icon)}</span>`;
+  }
+
+  // アプリの設定（文字・色）が後から届いたら，出ているアイコンを描き直す
+  #refreshAvatars() {
+    for (const el of this.$.log.querySelectorAll(".av")) {
+      const { icon, color } = this.#info(el.dataset.app);
+      el.textContent = icon;
+      el.style.background = color;
+    }
   }
 
   // 返事を作っている間，直前の自分の発言の左下に止めるボタンを出す（会話を開き直すと発言が作り直されるので，毎回置き直す）
@@ -528,11 +576,12 @@ class ClaudeDock extends HTMLElement {
   #onItem(it) {
     const s = this.s, k = it.kind, box = this.$.log;
     // つないだ直後は残っている会話がまとめて届く（reset → 記録 → state）．一番下に着くまで手でのスクロールを止める
-    if (k === "reset") { box.innerHTML = ""; s.cur = null; s.replay = true; box.classList.add("replay"); this.classList.add("replay"); return; }
+    if (k === "self") { this.#setSelf(it); return; }  // このアプリの名前とアイコン（つないだ直後に届く）
+    if (k === "reset") { this.lastSpeaker = null; box.innerHTML = ""; s.cur = null; s.replay = true; box.classList.add("replay"); this.classList.add("replay"); return; }
     if (k === "state") {
       if (s.replay) this.#endReplay();
       if (it.session !== s.session) { s.session = it.session; this.#loadSessions(); }
-      if (it.peer !== undefined) this.self = it.peer;  // このアプリのアプリどうしの会話での名前（@ の候補の先頭に出す）
+      this.#setSelf(it);
       s.busy = it.busy;
       s.state = it.busy ? T.thinking : (it.session ? T.waiting : T.fresh);
       this.#stat(box.querySelector(".p:not(.done)") ? T.waitPerm : s.state, it.busy);
@@ -542,7 +591,7 @@ class ClaudeDock extends HTMLElement {
     }
     if (k === "user") { s.cur = null; this.#log("u", escH((it.blocks || []).map((b) => b.text || "").join("\n"))); this.#placeStop(); return; }
     if (k === "delta") {
-      if (!s.cur) { s.cur = this.#log("a", ""); s.curText = ""; }
+      if (!s.cur) { s.cur = this.#log("a", "", this.self); s.curText = ""; }
       s.curText += it.text;
       s.cur.innerHTML = md(s.curText);
       if (box.scrollHeight - box.scrollTop - box.clientHeight < 160) box.scrollTop = box.scrollHeight;
@@ -551,7 +600,7 @@ class ClaudeDock extends HTMLElement {
     if (k === "assistant") {
       for (const b of it.blocks || []) {
         if (b.type === "text" && b.text) {
-          if (s.cur) { s.cur.innerHTML = md(b.text); s.cur = null; } else this.#log("a", md(b.text));
+          if (s.cur) { s.cur.innerHTML = md(b.text); s.cur = null; } else this.#log("a", md(b.text), this.self);
         } else if (b.type === "tool_use") s.cur = null;  // 道具の使用は欄に出さない（発言だけ）
       }
       return;
@@ -591,14 +640,15 @@ class ClaudeDock extends HTMLElement {
     const traceBtn = (app) => it.id ? `<button class="trace" data-app="${escH(app)}" data-id="${escH(it.id)}" title="${T.traceTitle}">${T.trace}</button>` : "";
     if (k === "peer_back" && it.mention) {  // @ で話しかけた相手の返事
       s.cur = null;
-      const d = this.#log("other", `<div class="h">${escH(it.from)}</div>${md(it.text || "")}${traceBtn(it.from)}`);
+      const d = this.#log("other", `<div class="h">${escH(it.from)}</div>${md(it.text || "")}${traceBtn(it.from)}`, it.from);
       d.style.setProperty("--h", hue(it.from));
       return;
     }
     if (k === "peer_out" || k === "peer_in" || k === "peer_back") {  // ほかのアプリとのやりとり
       s.cur = null;
       const head = k === "peer_out" ? T.peerOut(it.to) : k === "peer_in" ? (it.user ? T.peerInUser(it.from) : T.peerIn(it.from)) : T.peerBack(it.from);
-      this.#log(`peer${k === "peer_out" ? " out" : ""}`, `<div class="h">${escH(head)}</div>${md(it.text || "")}${k === "peer_back" ? traceBtn(it.from) : ""}`);
+      this.#log(`peer${k === "peer_out" ? " out" : ""}`, `<div class="h">${escH(head)}</div>${md(it.text || "")}${k === "peer_back" ? traceBtn(it.from) : ""}`,
+        k === "peer_out" ? this.self : it.from);
       return;
     }
   }

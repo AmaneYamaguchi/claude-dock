@@ -42,7 +42,7 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def register(name: str, url: str, cwd: str) -> str:
+def register(name: str, url: str, cwd: str, icon: str = "", color: str = "") -> str:
     """このアプリを一覧に載せ，合言葉を返す（同じ名前で動いているものがあれば上書きする）．"""
     APPS.mkdir(parents=True, exist_ok=True)
     os.chmod(APPS, 0o700)
@@ -50,6 +50,7 @@ def register(name: str, url: str, cwd: str) -> str:
     f = APPS / f"{slug(name)}.json"
     tmp = f.with_suffix(".tmp")
     tmp.write_text(json.dumps({"name": name, "url": url.rstrip("/"), "token": token, "pid": os.getpid(), "cwd": cwd,
+                               "icon": icon, "color": color,
                                "started": time.time()}, ensure_ascii=False))
     os.chmod(tmp, 0o600)
     tmp.replace(f)

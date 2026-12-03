@@ -205,6 +205,7 @@ def _stream(h: BaseHTTPRequestHandler, chat) -> None:
     try:
         after = chat.seq
         send({"kind": "reset"})
+        send(chat.self_item())  # 残っている会話を描く前に，このアプリのアイコンを知らせる
         for n, item in chat.wait(-1, 0):
             send(item, n)
         send(chat.state())
