@@ -19,6 +19,7 @@ import contextlib
 import dataclasses
 import json
 import os
+import secrets
 import threading
 from pathlib import Path
 
@@ -60,6 +61,8 @@ class DockConfig:
     saved: Path = CACHE / "sessions.json"  # 作業場所ごとの最後の会話の番号
     # 画面のコメント（claude_dock.comments）．使うツールだけ True（置き場は既定の <作業場所>/.claude-dock/comments.jsonl）か置き場を渡す
     comments: Path | bool = False
+    # アプリどうしの会話（claude_dock.peers）．使うツールだけ短い名前を付ける（"テーマ分析"，"論文" など．ほかのアプリはこの名前で頼む）
+    peer_name: str | None = None
 
     @property
     def comments_path(self) -> Path | None:
@@ -76,6 +79,10 @@ class DockConfig:
             from claude_dock.comments import claude_note
 
             note += claude_note(self.comments_path)
+        if self.peer_name:
+            from claude_dock import peers
+
+            note += peers.note(self.peer_name)
         return note + self.app_note
 
 
@@ -163,6 +170,14 @@ class Chat:
         self._n = 0
         self._reader = None
         self._tagged: set[str] = set()
+        # アプリどうしの会話（peers）
+        self.peer_url: str | None = None  # 一覧に載せた自分の URL
+        self.peer_token: str | None = None  # ほかのアプリがこのアプリに送るときの合言葉
+        self.waiters: dict[str, asyncio.Future] = {}  # 頼んだことの結果待ち（id → 結果）
+        self.waiting_on: dict[str, str] = {}  # 結果待ちの相手（id → アプリ名）
+        self.inbox: list[dict] = []  # 頼まれたこと・後から届いた結果（会話が空くのを待っている）
+        self.serving: dict | None = None  # いま応えている頼み {id, from, depth}
+        self.turn_text = ""  # この回の最後の返事（頼まれた回なら，これを頼んだ側に返す）
         self.loop = asyncio.new_event_loop()
         threading.Thread(target=self.loop.run_forever, name="claude-dock", daemon=True).start()
         last = saved_session(config.saved, config.cwd)
@@ -181,6 +196,25 @@ class Chat:
             if not any(n > after for n, _, _ in self.items[-1:]):
                 self.cond.wait(timeout)
             return [(n, it) for n, it, _ in self.items if n > after]
+
+    # ---- アプリどうしの会話（スレッドから） ----
+    def register_peer(self, port: int) -> None:
+        """このアプリを一覧に載せる（一度だけ．名前が無ければ何もしない）．"""
+        if not self.config.peer_name or self.peer_token:
+            return
+        import atexit
+
+        from claude_dock import peers
+
+        self.peer_url = f"http://127.0.0.1:{port}"
+        self.peer_token = peers.register(self.config.peer_name, self.peer_url, self.cwd)
+        atexit.register(peers.unregister, self.config.peer_name, self.peer_token)
+
+    def peer_request(self, data: dict) -> None:
+        asyncio.run_coroutine_threadsafe(self._peer_request(data), self.loop)
+
+    def peer_result(self, data: dict) -> None:
+        asyncio.run_coroutine_threadsafe(self._peer_result(data), self.loop)
 
     def state(self) -> dict:
         return {"kind": "state", "session": self.session_id or self.lost, "busy": self.busy, "mode": self.mode,
@@ -283,7 +317,8 @@ class Chat:
             setting_sources=["user", "project", "local"],
             system_prompt={"type": "preset", "preset": "claude_code", "append": self.config.system_append()},
             can_use_tool=self._can_use_tool,
-            allowed_tools=list(self.config.pre_allowed),
+            allowed_tools=list(self.config.pre_allowed) + (["mcp__apps__list_apps", "mcp__apps__ask_app"] if self.config.peer_name else []),
+            mcp_servers={"apps": self._peer_tools()} if self.config.peer_name else {},
             include_partial_messages=True,
             resume=resume,
             fork_session=bool(resume) and fork,  # 写すときは元の会話（ターミナルの会話）を書き換えない
@@ -339,6 +374,14 @@ class Chat:
             if blocks and all(b.get("type") == "tool_result" for b in blocks):
                 return [{"kind": "tool_results", "blocks": blocks}]
             texts = [b for b in blocks if b.get("type") == "text"]
+            if texts:
+                from claude_dock import peers
+
+                got = peers.parse(texts[0].get("text") or "")
+                if got:  # ほかのアプリからの頼み・結果
+                    kind, attr, body = got
+                    return [{"kind": "peer_in" if kind == peers.TAG_IN else "peer_back", "from": attr.get("from", "?"),
+                             "id": attr.get("id", ""), "text": body}]
             for b in texts:  # 頭に添えたページの知らせは，履歴には出さない
                 if f"</{CONTEXT_TAG}>" in (b.get("text") or ""):
                     b["text"] = b["text"].split(f"</{CONTEXT_TAG}>", 1)[1].lstrip()
@@ -346,7 +389,12 @@ class Chat:
                                 for b in texts):
                 return []
             return [{"kind": "user", "blocks": texts}]
-        return [{"kind": "assistant", "blocks": blocks}]
+        out = [{"kind": "assistant", "blocks": blocks}]
+        for b in blocks:  # ほかのアプリに頼んだこと
+            if b.get("type") == "tool_use" and b.get("name") == "mcp__apps__ask_app":
+                x = b.get("input") or {}
+                out.append({"kind": "peer_out", "to": x.get("app", "?"), "text": x.get("text", "")})
+        return out
 
     async def _read(self) -> None:
         from claude_agent_sdk import (
@@ -364,7 +412,11 @@ class Chat:
                     if ev.get("type") == "content_block_delta" and ev.get("delta", {}).get("type") == "text_delta":
                         self.emit({"kind": "delta", "text": ev["delta"]["text"]}, keep=False)
                 elif isinstance(msg, AssistantMessage):
-                    self.emit({"kind": "assistant", "blocks": _blocks(msg.content)})
+                    blocks = _blocks(msg.content)
+                    self.emit({"kind": "assistant", "blocks": blocks})
+                    texts = [b["text"] for b in blocks if b.get("type") == "text" and b.get("text")]
+                    if texts:
+                        self.turn_text = texts[-1]
                 elif isinstance(msg, UserMessage):
                     blocks = _blocks(msg.content)
                     if any(b.get("type") == "tool_result" for b in blocks):
@@ -382,6 +434,7 @@ class Chat:
                         await asyncio.to_thread(self._tag, self.session_id)
                     self.emit({"kind": "result", "ms": msg.duration_ms, "error": msg.is_error})
                     self.emit(self.state(), keep=False)
+                    await self._turn_done(msg.is_error)
         except asyncio.CancelledError:
             return
         except Exception as e:  # noqa: BLE001  セッションが落ちたら画面に出し，次に送るときに同じ会話へつなぎ直す
@@ -418,19 +471,12 @@ class Chat:
             text = (data.get("text") or "").strip()
             if not text:
                 return
-            if not self.client:
-                if self.lost and self.lost in live_sessions():
-                    self.emit({"kind": "error", "text": self._elsewhere()})
-                    return
-                await (self.start(resume=self.lost) if self.lost else self.start())
-            self.emit({"kind": "user", "blocks": [{"type": "text", "text": text}]})
-            self.busy = True
-            self.emit(self.state(), keep=False)
             page = (data.get("page") or "").strip()
-            if text.startswith("/"):  # /compact などの命令はそのまま
-                await self.client.query(text)
+            if not text.startswith("/") and page:  # /compact などの命令はそのまま
+                text_q = f"<{CONTEXT_TAG}>開いているページ: {page}</{CONTEXT_TAG}>\n\n{text}"
             else:
-                await self.client.query(f"<{CONTEXT_TAG}>開いているページ: {page}</{CONTEXT_TAG}>\n\n{text}" if page else text)
+                text_q = text
+            await self._send(text_q, show={"kind": "user", "blocks": [{"type": "text", "text": text}]})
         elif kind == "answer":
             fut = self.pending.pop(data.get("id"), None)
             if fut and not fut.done():
@@ -457,6 +503,138 @@ class Chat:
             await self.start(resume=sid)
         elif kind == "copy" and data.get("id"):  # ターミナルなどの会話を写して，アプリの会話として続ける
             await self.start(resume=data["id"], fork=True)
+
+    async def _send(self, text: str, show: dict | None = None) -> bool:
+        """会話に発言を送る（つながっていなければつなぐ）．送れなければ False．"""
+        if not self.client:
+            if self.lost and self.lost in live_sessions():
+                self.emit({"kind": "error", "text": self._elsewhere()})
+                return False
+            await (self.start(resume=self.lost) if self.lost else self.start())
+        if show:
+            self.emit(show)
+        self.busy = True
+        self.turn_text = ""
+        self.emit(self.state(), keep=False)
+        await self.client.query(text)
+        return True
+
+    # ---- アプリどうしの会話（ループのスレッドで） ----
+    def _peer_tools(self):
+        from claude_agent_sdk import create_sdk_mcp_server, tool
+
+        from claude_dock import peers
+
+        def text(s):
+            return {"content": [{"type": "text", "text": s}]}
+
+        @tool("list_apps", "同じ PC で動いている，頼みごとのできるアプリの一覧（名前・作業場所）", {})
+        async def list_apps(args):
+            me = self.config.peer_name
+            rows = [f"- {a['name']}（{a['cwd']}）" for a in peers.apps().values() if a["name"] != me]
+            return text("\n".join(rows) or "ほかに動いているアプリはない")
+
+        @tool("ask_app", f"ほかのアプリの Claude に頼みごとをし，相手が終えるまで（最大 {peers.WAIT // 60} 分）待って答えを受け取る．"
+              "app は list_apps の名前，text は頼みの中身（目的・必要な形・置き場所を具体的に）", {"app": str, "text": str})
+        async def ask_app(args):
+            return text(await self._ask(str(args.get("app") or ""), str(args.get("text") or "")))
+
+        return create_sdk_mcp_server("apps", tools=[list_apps, ask_app])
+
+    async def _ask(self, app: str, body: str) -> str:
+        from claude_dock import peers
+
+        me = self.config.peer_name
+        target = peers.apps().get(app)
+        if not target or app == me:
+            names = [a for a in peers.apps() if a != me]
+            return f"「{app}」というアプリは動いていない（動いているもの：{'，'.join(names) or 'なし'}）"
+        depth = (self.serving["depth"] if self.serving else 0) + 1
+        if depth > peers.MAX_DEPTH:
+            return f"頼みの往復が {peers.MAX_DEPTH} 段を超えるので送らない．頼んだ側への答えの中で，必要なことを伝える"
+        rid = secrets.token_hex(4)
+        fut = self.loop.create_future()
+        self.waiters[rid] = fut
+        self.waiting_on[rid] = app
+        try:
+            await asyncio.to_thread(peers.post, target, "/claude-dock/api/peer", {"from": me, "id": rid, "text": body, "depth": depth})
+        except Exception as e:  # noqa: BLE001
+            self.waiters.pop(rid, None)
+            self.waiting_on.pop(rid, None)
+            return f"「{app}」に送れなかった：{e}"
+        self.emit({"kind": "peer_out", "to": app, "id": rid, "text": body})
+        try:
+            ans = await asyncio.wait_for(asyncio.shield(fut), peers.WAIT)
+        except TimeoutError:
+            return f"「{app}」はまだ作業中（{peers.WAIT // 60} 分待った）．終わったら結果がこの会話に <{peers.TAG_BACK}> として届く"
+        finally:
+            self.waiting_on.pop(rid, None)
+        return f"「{app}」の答え：\n{ans}"
+
+    async def _peer_request(self, data: dict) -> None:
+        from claude_dock import peers
+
+        sender, rid, body = str(data.get("from") or "?"), str(data.get("id") or ""), str(data.get("text") or "")
+        depth = int(data.get("depth") or 1)
+        if depth > peers.MAX_DEPTH or not body:
+            await self._reply(sender, rid, "受け付けなかった（頼みの往復が多すぎるか，中身が空）")
+            return
+        if sender in self.waiting_on.values():  # こちらが相手の答えを待っている最中（互いに待ち合って止まらないように）
+            await self._reply(sender, rid, "こちらはあなたの答えを待っている最中なので受けられない．聞きたいことは，こちらへの答えの中に書いてほしい")
+            return
+        self.inbox.append({"kind": "request", "from": sender, "id": rid, "text": body, "depth": depth})
+        if self.busy:
+            self.emit({"kind": "notice", "text": f"「{sender}」から頼みが届きました（今の返事が終わったら応えます）"})
+        await self._drain()
+
+    async def _peer_result(self, data: dict) -> None:
+        app, rid, body = str(data.get("from") or "?"), str(data.get("id") or ""), str(data.get("text") or "")
+        fut = self.waiters.pop(rid, None)
+        if fut and not fut.done():  # 道具がまだ待っている（会話はつながっている）
+            self.emit({"kind": "peer_back", "from": app, "id": rid, "text": body})
+            fut.set_result(body)
+            return
+        self.inbox.append({"kind": "result", "from": app, "id": rid, "text": body})  # 待ちきれなかった頼みの結果
+        await self._drain()
+
+    async def _drain(self) -> None:
+        """会話が空いていれば，待っている頼み・結果を一つ送る．"""
+        from claude_dock import peers
+
+        if self.busy or not self.inbox:
+            return
+        x = self.inbox.pop(0)
+        if x["kind"] == "request":
+            self.serving = x
+            ok = await self._send(peers.request_text(x["from"], x["id"], x["text"], x["depth"]),
+                                  show={"kind": "peer_in", "from": x["from"], "id": x["id"], "text": x["text"]})
+            if not ok:
+                self.serving = None
+                await self._reply(x["from"], x["id"], "受け付けられなかった（このアプリの会話がほかで開かれている）")
+        else:
+            await self._send(peers.result_text(x["from"], x["id"], x["text"]),
+                             show={"kind": "peer_back", "from": x["from"], "id": x["id"], "text": x["text"]})
+
+    async def _turn_done(self, error: bool) -> None:
+        """一回の返事が終わった．頼まれた回なら結果を返し，待っているものがあれば次を送る．"""
+        x, self.serving = self.serving, None
+        if x:
+            await self._reply(x["from"], x["id"], (self.turn_text or "（答えがなかった）") + ("\n（途中で止まった）" if error else ""))
+        await self._drain()
+
+    async def _reply(self, app: str, rid: str, body: str) -> None:
+        from claude_dock import peers
+
+        target = peers.apps().get(app)
+        if not target:
+            self.emit({"kind": "error", "text": f"「{app}」が動いていないので，結果を返せなかった"})
+            return
+        try:
+            await asyncio.to_thread(peers.post, target, "/claude-dock/api/peer-result",
+                                    {"from": self.config.peer_name, "id": rid, "text": body})
+            self.emit({"kind": "notice", "text": f"→ 「{app}」に結果を返しました"})
+        except Exception as e:  # noqa: BLE001
+            self.emit({"kind": "error", "text": f"「{app}」に結果を返せなかった：{e}"})
 
     @staticmethod
     def _elsewhere() -> str:

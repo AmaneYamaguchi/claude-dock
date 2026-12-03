@@ -33,6 +33,7 @@ const T = {
   readonlyNow: "読むだけ（送ることはできません）", readFail: "読めませんでした", loading: "読み込んでいます…",
   perm: "許可の確認", allow: "許可する", always: "いつも許可", deny: "断る", modeLabel: "許可：",
   answered: { allow: "許可した", always: "いつも許可にした", deny: "断った" },
+  peerOut: (a) => `→ 「${a}」に頼んだこと`, peerIn: (a) => `← 「${a}」からの頼み`, peerBack: (a) => `← 「${a}」からの結果`,
   placeholder: "/ で入力　Enter で送信　Shift+Enter で改行",  // キーボードのある端末
   placeholderTouch: "Claude への発言",  // スマホ・タブレット（キーの説明は使えない）
 };
@@ -94,6 +95,12 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 .log .t { color: var(--dock-muted); font-size: 12px; overflow-wrap: anywhere; }
 .log .n { color: #92400e; font-size: 12px; }
 .log .e { color: #b91c1c; font-size: 12px; }
+/* ほかのアプリとのやりとり（→ 頼んだこと，← 頼まれたこと・結果） */
+.log .peer { border: 1px solid #c4b5fd; background: #f5f3ff; border-radius: 8px; padding: 6px 10px; font-size: 13px; overflow-wrap: anywhere; line-height: 1.5; }
+.log .peer.out { align-self: flex-end; max-width: 92%; border-color: #a5b4fc; background: #eef2ff; }
+.log .peer .h { color: #6d28d9; font-size: 12px; font-weight: 600; margin-bottom: 2px; }
+.log .peer.out .h { color: #4338ca; }
+.log .peer p { margin: 0 0 4px; } .log .peer p:last-child { margin: 0; }
 .log .p { border: 1px solid #f59e0b; background: #fffbeb; border-radius: 8px; padding: 8px; font-size: 13px; }
 .log .p pre { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-height: 12em; overflow: auto; }
 .log .p .btns { display: flex; gap: 6px; margin-top: 6px; }
@@ -452,6 +459,12 @@ class ClaudeDock extends HTMLElement {
     if (k === "result") { s.cur = null; if (it.error) this.#log("e", T.cut); return; }
     if (k === "error") { s.cur = null; this.#log("e", escH(it.text)); return; }
     if (k === "notice") { this.#log("n", escH(it.text)); return; }
+    if (k === "peer_out" || k === "peer_in" || k === "peer_back") {  // ほかのアプリとのやりとり
+      s.cur = null;
+      const head = k === "peer_out" ? T.peerOut(it.to) : k === "peer_in" ? T.peerIn(it.from) : T.peerBack(it.from);
+      this.#log(`peer${k === "peer_out" ? " out" : ""}`, `<div class="h">${escH(head)}</div>${md(it.text || "")}`);
+      return;
+    }
   }
 
   // 前の会話のプルダウン．欄を開いたときと会話が変わったときに一覧を入れ替える
