@@ -99,7 +99,8 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 .log .p .btns { display: flex; gap: 6px; margin-top: 6px; }
 .log .p .btns button { width: 7em; }
 .in { display: flex; gap: 6px; padding: 4px 8px 8px; align-items: flex-end; }
-.in textarea { flex: 1; font: inherit; color: inherit; resize: vertical; min-height: 4.2em; max-height: 40vh; padding: 6px; border: 1px solid var(--dock-line); border-radius: 6px; }
+/* 入力欄は中身に合わせて伸び縮みする（上限は欄の高さの 4 割．#fit） */
+.in textarea { flex: 1; font: inherit; color: inherit; resize: none; overflow-y: hidden; min-height: 4.2em; padding: 6px; border: 1px solid var(--dock-line); border-radius: 6px; }
 .in button { width: 42px; height: 38px; padding: 0; background: #1f2328; color: #fff; border-color: #1f2328; display: flex; align-items: center; justify-content: center; }
 .in button:hover { background: #374151; }
 .in button svg { width: 18px; height: 18px; }
@@ -199,11 +200,12 @@ class ClaudeDock extends HTMLElement {
       </div>`;
     this.dataset.loading = T.loading;
     const q = (s) => root.querySelector(s);
-    this.$ = { log: q(".log"), stat: q(".stat"), text: q("textarea"), send: q(".send"), sess: q(".sess"), mode: q(".mode"), neu: q(".new"), view: q(".view"), copy: q(".copy") };
+    this.$ = { log: q(".log"), stat: q(".stat"), text: q("textarea"), send: q(".send"), sess: q(".sess"), mode: q(".mode"), panel: q(".panel"), neu: q(".new"), view: q(".view"), copy: q(".copy") };
     q(".launch").addEventListener("click", () => this.open());
     q(".x").addEventListener("click", () => this.close());
     this.$.send.addEventListener("click", () => this.#sendInput());
     this.$.text.addEventListener("keydown", (e) => this.#key(e));
+    this.$.text.addEventListener("input", () => this.#fit());
     this.$.log.addEventListener("click", (e) => { if (e.target.closest(".stop")) this.#post({ kind: "interrupt" }); });
     this.$.neu.addEventListener("click", () => { this.#leaveView(); this.#post({ kind: "new" }); });  // 今の会話は「会話を選ぶ」から開ける
     this.$.copy.addEventListener("click", () => { const id = this.s.viewing; this.#leaveView(); this.#post({ kind: "copy", id }); });
@@ -251,6 +253,17 @@ class ClaudeDock extends HTMLElement {
     });
   }
 
+  // 入力欄の高さを中身に合わせる．欄の高さの 4 割を超えたら，そこで止めて入力欄の中でスクロールする
+  #fit() {
+    const ta = this.$.text;
+    ta.style.height = "auto";
+    const edge = ta.offsetHeight - ta.clientHeight;  // 上下の枠線
+    const max = Math.max(60, Math.round(this.$.panel.clientHeight * 0.4));
+    const want = ta.scrollHeight + edge;
+    ta.style.height = `${Math.min(want, max)}px`;
+    ta.style.overflowY = want > max ? "auto" : "hidden";
+  }
+
   #placeholder() {
     const touch = matchMedia("(hover: none) and (pointer: coarse)").matches;
     this.$.text.placeholder = this.getAttribute("placeholder") ?? (touch || this.hasAttribute("no-slash") ? T.placeholderTouch : T.placeholder);
@@ -271,7 +284,7 @@ class ClaudeDock extends HTMLElement {
       this.dispatchEvent(new CustomEvent("dock-toggle", { detail: { open: true } }));
     }
     this.#connect();
-    setTimeout(() => this.$.text.focus(), 0);
+    setTimeout(() => { this.$.text.focus(); this.#fit(); }, 0);
   }
 
   close() {
@@ -474,6 +487,7 @@ class ClaudeDock extends HTMLElement {
     this.#store("chatHist", hist.slice(-100));
     this.s.hi = null;
     ta.value = "";
+    this.#fit();
   }
 
   // Claude Code と同じキー: Enter で送る（かな漢字変換の確定では送らない），Shift+Enter・Ctrl+J で改行，
@@ -484,6 +498,7 @@ class ClaudeDock extends HTMLElement {
     if ((e.key === "Enter" && e.shiftKey) || (e.ctrlKey && (e.key === "j" || e.key === "J"))) {
       e.preventDefault();
       ta.setRangeText("\n", ta.selectionStart, ta.selectionEnd, "end");
+      this.#fit();
       return;
     }
     if (e.key === "Enter" && !e.altKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); this.#sendInput(); return; }
@@ -500,6 +515,7 @@ class ClaudeDock extends HTMLElement {
       if (s.hi === null) { s.draft = ta.value; s.hi = hist.length; }
       s.hi = Math.max(0, s.hi - 1);
       ta.value = hist[s.hi];
+      this.#fit();
       ta.setSelectionRange(0, 0);
       return;
     }
@@ -507,6 +523,7 @@ class ClaudeDock extends HTMLElement {
       e.preventDefault();
       s.hi += 1;
       if (s.hi >= hist.length) { ta.value = s.draft || ""; s.hi = null; } else ta.value = hist[s.hi];
+      this.#fit();
       ta.setSelectionRange(ta.value.length, ta.value.length);
     }
   }
