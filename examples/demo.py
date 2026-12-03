@@ -28,7 +28,7 @@ textarea { width: 100%; font: inherit; min-height: 5em; }
 <main>
   <h1>見本のページ</h1>
   <section data-comment-key="intro"><h2>はじめに</h2>
-    <p>このページの文字を選ぶと，そばに 💬 が出てコメントを付けられます．左下の「コメント」を押してから，この枠を押すと枠全体へのコメントになります．</p></section>
+    <p>このページの文字を選ぶと，そばにコメントのアイコン（吹き出し）が出てコメントを付けられます．左下の「コメント」を押してから，この枠を押すと枠全体へのコメントになります．</p></section>
   <section data-comment-key="method"><h2>方法</h2>
     <p>コメントは .claude-dock/comments.jsonl に残り，右下の Claude の欄から「コメントを回収して」と頼むと Claude が読んで応えます．</p></section>
   <section data-comment-key="draft"><h2>編集できる欄</h2>

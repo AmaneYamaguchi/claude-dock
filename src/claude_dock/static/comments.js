@@ -5,7 +5,7 @@
 //   <section data-comment-key="theme1.definition" data-comment-label="テーマ 1・定義">…</section>   ← コメントを付けられる所に印（label は見出し．無ければ key）
 //
 // 付け方
-//   - 印の付いた所の中で文字を選ぶ → そばに出る 💬 を押す（選んだ文字へのコメント．textarea・input の中の選択も使える）
+//   - 印の付いた所の中で文字を選ぶ → そばに出るコメントのアイコン（吹き出し）を押す（選んだ文字へのコメント．textarea・input の中の選択も使える）
 //   - 「コメント」を押してコメントの状態にし，印の付いた所を押す（その所全体へのコメント．Esc かもう一度押すと抜ける）
 // 見え方
 //   - コメントのある所の右上に件数の札（未回収は黄，Claude が応えて確認待ちは青）．押すとやりとりの欄が開く
@@ -28,6 +28,9 @@ const T = {
   askName: "コメントに付ける名前を入れてください", guest: "共著者",
 };
 
+// コメントのアイコン（tat app の図のページの道具と同じ吹き出し．アプリ側のボタンにも使えるよう export する）
+export const COMMENT_ICON = `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
+
 const STYLE = `
 :host { position: fixed; left: 16px; bottom: 16px; z-index: 15; font-family: system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif; font-size: 13px; color: #1f2328; }
 * { box-sizing: border-box; }
@@ -35,14 +38,15 @@ const STYLE = `
 button { font: inherit; cursor: pointer; border: 1px solid #e2e2de; background: #fff; color: inherit; border-radius: 6px; padding: 4px 0; }
 button:hover { background: #f0f0ec; }
 .tools { display: flex; gap: 6px; }
-.tools button { width: 7.5em; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+.tools button { width: 7.5em; box-shadow: 0 2px 8px rgba(0,0,0,.12); display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .tools .mode.on { background: #1f2328; color: #fff; border-color: #1f2328; }
 .tools .collect.has { border-color: #d97757; color: #b4532a; }
 .layer { position: fixed; inset: 0; pointer-events: none; }
 .badge { position: fixed; pointer-events: auto; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 10px; font-size: 12px; line-height: 18px;
   text-align: center; border: 1px solid #f59e0b; background: #fffbeb; color: #92400e; box-shadow: 0 1px 4px rgba(0,0,0,.15); }
 .badge.review { border-color: #60a5fa; background: #eff6ff; color: #1d4ed8; }
-.selbtn { position: fixed; pointer-events: auto; width: 30px; height: 26px; padding: 0; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+.selbtn { position: fixed; pointer-events: auto; width: 30px; height: 26px; padding: 0; box-shadow: 0 2px 8px rgba(0,0,0,.18); display: flex; align-items: center; justify-content: center; }
 .pop { position: fixed; pointer-events: auto; width: min(360px, calc(100vw - 24px)); max-height: min(70vh, 560px); overflow: auto; background: #fff;
   border: 1px solid #d6d6d0; border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.18); padding: 8px; display: flex; flex-direction: column; gap: 8px; }
 .pop .head { display: flex; align-items: center; gap: 6px; color: #6b7280; font-size: 12px; }
@@ -110,8 +114,8 @@ class ClaudeComments extends HTMLElement {
     this.draft = null;     // 書きかけの新しいコメント {key, quote, start}
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${STYLE}</style>
-      <div class="tools"><button class="mode" title="${T.modeTitle}">💬 ${T.mode}</button><button class="collect" title="${T.collectTitle}">${T.collect(0)}</button></div>
-      <div class="layer"><button class="selbtn" hidden title="${T.sel}">💬</button><div class="badges"></div><div class="pop" hidden></div></div>`;
+      <div class="tools"><button class="mode" title="${T.modeTitle}">${COMMENT_ICON}<span>${T.mode}</span></button><button class="collect" title="${T.collectTitle}">${T.collect(0)}</button></div>
+      <div class="layer"><button class="selbtn" hidden title="${T.sel}" aria-label="${T.sel}">${COMMENT_ICON}</button><div class="badges"></div><div class="pop" hidden></div></div>`;
     const q = (s) => root.querySelector(s);
     this.$ = { mode: q(".mode"), collect: q(".collect"), sel: q(".selbtn"), badges: q(".badges"), pop: q(".pop") };
     this.$.mode.addEventListener("click", () => this.setMode(!this.mode));
@@ -208,7 +212,7 @@ class ClaudeComments extends HTMLElement {
   setMode(on) {
     this.mode = on;
     this.$.mode.classList.toggle("on", on);
-    this.$.mode.textContent = `💬 ${on ? T.modeOn : T.mode}`;
+    this.$.mode.querySelector("span").textContent = on ? T.modeOn : T.mode;
     this.ownerDocument.documentElement.toggleAttribute("data-claude-comment-mode", on);
   }
 
@@ -221,7 +225,7 @@ class ClaudeComments extends HTMLElement {
     this.compose({ key: el.dataset.commentKey });
   }
 
-  // 印の付いた所の中で文字を選んだら，そばに 💬 を出す
+  // 印の付いた所の中で文字を選んだら，そばにコメントのアイコンを出す
   #selection() {
     const doc = this.ownerDocument;
     let sel = null, rect = null;
