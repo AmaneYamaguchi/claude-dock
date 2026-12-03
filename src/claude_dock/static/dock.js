@@ -108,18 +108,19 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
   align-self: flex-start; position: sticky; top: 0; z-index: 1; }
 .log .row .peer.out { align-self: auto; }
 /* @ で話しかけたほかのアプリ：宛先の札，相手の返事の吹き出し（色はアプリごと），候補の一覧 */
-.log .u .to { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 8px; font-size: 12px; background: hsl(var(--h) 70% 88%); color: hsl(var(--h) 60% 25%); }
+.log .u .to { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 8px; font-size: 12px; background: color-mix(in srgb, var(--c) 22%, white); color: color-mix(in srgb, var(--c) 70%, black); }
 .log .other { align-self: flex-start; max-width: 96%; border-radius: 10px 10px 10px 2px; padding: 6px 10px; line-height: 1.55; overflow-wrap: anywhere;
-  background: hsl(var(--h) 70% 95%); border: 1px solid hsl(var(--h) 50% 80%); }
-.log .other > .h { font-size: 12px; font-weight: 600; color: hsl(var(--h) 60% 30%); margin-bottom: 2px; }
+  background: color-mix(in srgb, var(--c) 8%, white); border: 1px solid color-mix(in srgb, var(--c) 35%, white); }
+.log .other > .h { font-size: 12px; font-weight: 600; color: color-mix(in srgb, var(--c) 80%, black); margin-bottom: 2px; }
 .log .other p { margin: 0 0 6px; } .log .other p:last-child { margin: 0; }
 .trace { margin-top: 4px; font-size: 11px; padding: 0 8px; border-radius: 10px; color: var(--dock-muted); }
 .tracebox { margin-top: 6px; padding: 6px 8px; border-left: 2px solid #d6d6d0; font-size: 12px; color: #374151; background: rgba(255,255,255,.6); }
 .tracebox .tl { color: var(--dock-muted); }
 .tracebox p { margin: 0 0 4px; }
 .mention { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 8px 0; }
-.mention button { padding: 1px 8px; border-radius: 10px; font-size: 12px; background: hsl(var(--h) 70% 92%); border-color: hsl(var(--h) 50% 75%); }
-.mention button.on { outline: 2px solid hsl(var(--h) 60% 45%); }
+.mention button { padding: 1px 8px; border-radius: 10px; font-size: 12px; background: color-mix(in srgb, var(--c) 12%, white);
+  border-color: color-mix(in srgb, var(--c) 45%, white); color: color-mix(in srgb, var(--c) 75%, black); }
+.mention button.on { outline: 2px solid var(--c); }
 .mention .none { color: var(--dock-muted); font-size: 12px; }
 /* ほかのアプリとのやりとり（→ 頼んだこと，← 頼まれたこと・結果） */
 .log .peer { border: 1px solid #c4b5fd; background: #f5f3ff; border-radius: 8px; padding: 6px 10px; font-size: 13px; overflow-wrap: anywhere; line-height: 1.5; }
@@ -420,7 +421,7 @@ class ClaudeDock extends HTMLElement {
     const hits = all.filter((a) => a.startsWith(m[1]));
     box.hidden = false;
     box.innerHTML = hits.length
-      ? hits.map((a, i) => `<button data-app="${escH(a)}" class="${i ? "" : "on"}" style="--h:${hue(a)}" title="${a === this.self ? T.selfTitle : ""}">@${escH(a)}${a === this.self ? T.selfMark : ""}</button>`).join("")
+      ? hits.map((a, i) => `<button data-app="${escH(a)}" class="${i ? "" : "on"}" style="--c:${escH(this.#info(a).color)}" title="${a === this.self ? T.selfTitle : ""}">@${escH(a)}${a === this.self ? T.selfMark : ""}</button>`).join("")
       : `<span class="none">${all.length ? T.noMatch : T.noApps}</span>`;
   }
 
@@ -555,7 +556,10 @@ class ClaudeDock extends HTMLElement {
       const { icon, color } = this.#info(el.dataset.app);
       el.textContent = icon;
       el.style.background = color;
+      const bubble = el.parentElement.querySelector(".other");  // @ で話しかけた相手の吹き出しの色もアイコンにそろえる
+      if (bubble) bubble.style.setProperty("--c", color);
     }
+    for (const el of this.$.log.querySelectorAll(".u .to[data-app]")) el.style.setProperty("--c", this.#info(el.dataset.app).color);
   }
 
   // 返事を作っている間，直前の自分の発言の左下に止めるボタンを出す（会話を開き直すと発言が作り直されるので，毎回置き直す）
@@ -633,14 +637,14 @@ class ClaudeDock extends HTMLElement {
     if (k === "notice") { this.#log("n", escH(it.text)); return; }
     if (k === "mention_out") {  // 利用者が @ で話しかけた発言
       s.cur = null;
-      this.#log("u", `<span class="to" style="--h:${hue(it.to)}">@${escH(it.to)}</span>${escH(it.text)}`);
+      this.#log("u", `<span class="to" data-app="${escH(it.to)}" style="--c:${escH(this.#info(it.to).color)}">@${escH(it.to)}</span>${escH(it.text)}`);
       return;
     }
     const traceBtn = (app) => it.id ? `<button class="trace" data-app="${escH(app)}" data-id="${escH(it.id)}" title="${T.traceTitle}">${T.trace}</button>` : "";
     if (k === "peer_back" && it.mention) {  // @ で話しかけた相手の返事
       s.cur = null;
       const d = this.#log("other", `<div class="h">${escH(it.from)}</div>${md(it.text || "")}${traceBtn(it.from)}`, it.from);
-      d.style.setProperty("--h", hue(it.from));
+      d.style.setProperty("--c", this.#info(it.from).color);
       return;
     }
     if (k === "peer_out" || k === "peer_in" || k === "peer_back") {  // ほかのアプリとのやりとり
