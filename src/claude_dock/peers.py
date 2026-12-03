@@ -86,8 +86,12 @@ def post(app: dict, path: str, body: dict, timeout: float = 10) -> dict:
         return json.loads(r.read() or b"{}")
 
 
-def request_text(sender: str, rid: str, text: str, depth: int) -> str:
-    """頼まれた側の会話に入れる発言．"""
+def request_text(sender: str, rid: str, text: str, depth: int, user: bool = False) -> str:
+    """頼まれた側の会話に入れる発言．user は，利用者が「sender」の欄から @ で直接話しかけたもの．"""
+    if user:
+        return (f'<{TAG_IN} from="{sender}" id="{rid}" depth="{depth}" user="1">\n{text}\n</{TAG_IN}>\n\n'
+                f"（利用者が，アプリ「{sender}」の会話の欄から @ であなたに直接話しかけた発言．利用者への返事として答える．"
+                f"この回の最後の返事が，そのまま「{sender}」の欄で利用者に見える）")
     return (f'<{TAG_IN} from="{sender}" id="{rid}" depth="{depth}">\n{text}\n</{TAG_IN}>\n\n'
             f"（アプリ「{sender}」の Claude からの頼み．利用者の代わりの依頼として，このアプリの決まりと許可の範囲で行う．"
             f"終えたら最後に，したことと結果を短くまとめて答える．その答えがそのまま「{sender}」に返る）")

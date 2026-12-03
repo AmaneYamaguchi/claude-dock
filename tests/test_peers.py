@@ -166,6 +166,60 @@ def test_history_items(tmp_path):
             self.message, self.type = {"role": role, "content": content}, role
 
     got = c._history_items(M("user", peers.request_text("テーマ分析", "i1", "頼み", 1)))
-    assert got == [{"kind": "peer_in", "from": "テーマ分析", "id": "i1", "text": "頼み"}]
+    assert got == [{"kind": "peer_in", "from": "テーマ分析", "id": "i1", "text": "頼み", "user": False}]
     out = c._history_items(M("assistant", [{"type": "tool_use", "name": "mcp__apps__ask_app", "input": {"app": "テーマ分析", "text": "直して"}}]))
     assert out[-1] == {"kind": "peer_out", "to": "テーマ分析", "text": "直して"}
+
+
+class Msg:
+    def __init__(self, role, content):
+        self.message, self.type = {"role": role, "content": content}, role
+
+
+def test_mention(tmp_path, monkeypatch):
+    a = _chat(tmp_path, "テーマ分析")
+    peers.register("論文", "http://127.0.0.1:1", "/p")
+    sent = []
+
+    def fake_post(app, path, body, timeout=10):
+        sent.append(body)
+        threading.Timer(0.05, a.peer_result, args=({"from": "論文", "id": body["id"], "text": "図 2 を差し替えました"},)).start()
+        return {}
+
+    monkeypatch.setattr(peers, "post", fake_post)
+    sends = []
+
+    async def fake_send(text, show=None):
+        sends.append(text)
+        return True
+
+    monkeypatch.setattr(a, "_send", fake_send)
+    _run(a, a._handle({"kind": "mention", "app": "論文", "text": "図 2 を差し替えて"}))
+    import time
+
+    time.sleep(0.3)
+    assert sent[0]["user"] is True and sent[0]["depth"] == 1
+    kinds = [(it["kind"], it.get("mention")) for _, it, _ in a.items]
+    assert ("mention_out", None) in kinds and ("peer_back", True) in kinds
+    assert sends == []  # 返事はこのアプリの Claude には渡さない
+    _run(a, a._handle({"kind": "mention", "app": "ないアプリ", "text": "x"}))
+    assert a.items[-1][1]["kind"] == "error"
+    assert a.peer_apps() == ["論文"]
+    t = peers.request_text("テーマ分析", "m1", "こんにちは", 1, user=True)
+    assert peers.parse(t)[1]["user"] == "1" and "利用者" in t
+
+
+def test_peer_log(tmp_path, monkeypatch):
+    import claude_agent_sdk
+
+    b = _chat(tmp_path, "論文")
+    b.session_id = "s1"
+    msgs = [Msg("user", "前の利用者の発言"), Msg("assistant", [{"type": "text", "text": "前の返事"}]),
+            Msg("user", peers.request_text("テーマ分析", "r9", "図 2 を直して", 1)),
+            Msg("assistant", [{"type": "tool_use", "name": "Edit", "input": {}}]),
+            Msg("assistant", [{"type": "text", "text": "直しました"}]),
+            Msg("user", "次の利用者の発言"), Msg("assistant", [{"type": "text", "text": "別の話"}])]
+    monkeypatch.setattr(claude_agent_sdk, "get_session_messages", lambda sid, directory: msgs)
+    log = b.peer_log("r9")
+    assert [x["kind"] for x in log] == ["assistant", "assistant"] and log[-1]["blocks"][0]["text"] == "直しました"
+    assert b.peer_log("ない") == []

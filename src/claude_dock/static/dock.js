@@ -34,6 +34,8 @@ const T = {
   perm: "許可の確認", allow: "許可する", always: "いつも許可", deny: "断る", modeLabel: "許可：",
   answered: { allow: "許可した", always: "いつも許可にした", deny: "断った" },
   peerOut: (a) => `→ 「${a}」に頼んだこと`, peerIn: (a) => `← 「${a}」からの頼み`, peerBack: (a) => `← 「${a}」からの結果`,
+  peerInUser: (a) => `← 「${a}」の欄から（利用者）`, trace: "経過", traceTitle: "相手のアプリの Claude がこの件でしたこと（発言と使った道具）を見る",
+  traceNone: "経過は見つかりませんでした（相手の会話が切り替わったか，まだ終わっていません）", traceLoading: "読み込んでいます…",
   placeholder: "/ で入力　Enter で送信　Shift+Enter で改行",  // キーボードのある端末
   placeholderTouch: "Claude への発言",  // スマホ・タブレット（キーの説明は使えない）
 };
@@ -95,6 +97,19 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 .log .t { color: var(--dock-muted); font-size: 12px; overflow-wrap: anywhere; }
 .log .n { color: #92400e; font-size: 12px; }
 .log .e { color: #b91c1c; font-size: 12px; }
+/* @ で話しかけたほかのアプリ：宛先の札，相手の返事の吹き出し（色はアプリごと），候補の一覧 */
+.log .u .to { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 8px; font-size: 12px; background: hsl(var(--h) 70% 88%); color: hsl(var(--h) 60% 25%); }
+.log .other { align-self: flex-start; max-width: 96%; border-radius: 10px 10px 10px 2px; padding: 6px 10px; line-height: 1.55; overflow-wrap: anywhere;
+  background: hsl(var(--h) 70% 95%); border: 1px solid hsl(var(--h) 50% 80%); }
+.log .other > .h { font-size: 12px; font-weight: 600; color: hsl(var(--h) 60% 30%); margin-bottom: 2px; }
+.log .other p { margin: 0 0 6px; } .log .other p:last-child { margin: 0; }
+.trace { margin-top: 4px; font-size: 11px; padding: 0 8px; border-radius: 10px; color: var(--dock-muted); }
+.tracebox { margin-top: 6px; padding: 6px 8px; border-left: 2px solid #d6d6d0; font-size: 12px; color: #374151; background: rgba(255,255,255,.6); }
+.tracebox .tl { color: var(--dock-muted); }
+.tracebox p { margin: 0 0 4px; }
+.mention { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 8px 0; }
+.mention button { padding: 1px 8px; border-radius: 10px; font-size: 12px; background: hsl(var(--h) 70% 92%); border-color: hsl(var(--h) 50% 75%); }
+.mention button.on { outline: 2px solid hsl(var(--h) 60% 45%); }
 /* ほかのアプリとのやりとり（→ 頼んだこと，← 頼まれたこと・結果） */
 .log .peer { border: 1px solid #c4b5fd; background: #f5f3ff; border-radius: 8px; padding: 6px 10px; font-size: 13px; overflow-wrap: anywhere; line-height: 1.5; }
 .log .peer.out { align-self: flex-end; max-width: 92%; border-color: #a5b4fc; background: #eef2ff; }
@@ -128,6 +143,11 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
     border-top: 2px solid #1f2328; box-shadow: 0 -4px 16px rgba(0,0,0,.15); background: var(--dock-bg); backdrop-filter: none; }
 }
 `;
+
+// アプリの名前から色相（同じアプリはいつも同じ色）
+const hue = (name) => [...String(name)].reduce((h, c) => (h * 31 + c.codePointAt(0)) % 360, 7);
+// 経過の中の道具の使い方を短く（ファイル名や命令の頭）
+const toolHint = (x) => { const v = x && (x.file_path || x.command || x.pattern || x.app); return v ? `：${String(v).slice(0, 80).replace(/[<>&"]/g, "")}` : ""; };
 
 const escH = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -200,6 +220,7 @@ class ClaudeDock extends HTMLElement {
         <div class="view" hidden><span>${T.viewing}</span><button class="copy" title="${T.copyTitle}">${T.copy}</button><button class="back">${T.back}</button></div>
         <div class="log"></div>
         <div class="stat">${T.connecting}</div>
+        <div class="mention" hidden></div>
         <div class="in">
           <textarea></textarea>
           <button class="send" title="送信（Enter）" aria-label="送信">${SEND}</button>
@@ -207,13 +228,20 @@ class ClaudeDock extends HTMLElement {
       </div>`;
     this.dataset.loading = T.loading;
     const q = (s) => root.querySelector(s);
-    this.$ = { log: q(".log"), stat: q(".stat"), text: q("textarea"), send: q(".send"), sess: q(".sess"), mode: q(".mode"), panel: q(".panel"), neu: q(".new"), view: q(".view"), copy: q(".copy") };
+    this.$ = { log: q(".log"), stat: q(".stat"), text: q("textarea"), send: q(".send"), sess: q(".sess"), mode: q(".mode"), panel: q(".panel"), neu: q(".new"), view: q(".view"), copy: q(".copy"), mention: q(".mention") };
     q(".launch").addEventListener("click", () => this.open());
     q(".x").addEventListener("click", () => this.close());
     this.$.send.addEventListener("click", () => this.#sendInput());
     this.$.text.addEventListener("keydown", (e) => this.#key(e));
     this.$.text.addEventListener("input", () => this.#fit());
-    this.$.log.addEventListener("click", (e) => { if (e.target.closest(".stop")) this.#post({ kind: "interrupt" }); });
+    this.$.log.addEventListener("click", (e) => {
+      if (e.target.closest(".stop")) this.#post({ kind: "interrupt" });
+      const tb = e.target.closest(".trace");
+      if (tb) this.#trace(tb);
+    });
+    this.$.text.addEventListener("input", () => this.#suggest());
+    this.$.mention.addEventListener("mousedown", (e) => e.preventDefault());
+    this.$.mention.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) this.#pick(b.dataset.app); });
     this.$.neu.addEventListener("click", () => { this.#leaveView(); this.#post({ kind: "new" }); });  // 今の会話は「会話を選ぶ」から開ける
     this.$.copy.addEventListener("click", () => { const id = this.s.viewing; this.#leaveView(); this.#post({ kind: "copy", id }); });
     q(".back").addEventListener("click", () => this.#leaveView());
@@ -332,6 +360,45 @@ class ClaudeDock extends HTMLElement {
     if (!s.ok) { this.checking = null; return; }
     if (!this.readonly && !s.es && !s.viewing) this.#listen();
     this.#loadSessions();
+    this.#loadApps();
+  }
+
+  // ---- @ でほかのアプリの Claude に話しかける ----
+  async #loadApps() {
+    const r = await fetch(`${this.api}/apps`).catch(() => null);
+    this.peerApps = r && r.ok ? await r.json() : [];
+  }
+
+  // 先頭に「@」を打っている間，アプリの候補を入力欄の上に出す
+  #suggest() {
+    const m = this.$.text.value.match(/^@(\S*)$/);
+    const box = this.$.mention;
+    if (!m) { box.hidden = true; return; }
+    if (!this.peerApps) this.#loadApps().then(() => this.#suggest());
+    const hits = (this.peerApps || []).filter((a) => a.startsWith(m[1]));
+    box.hidden = !hits.length;
+    box.innerHTML = hits.map((a, i) => `<button data-app="${escH(a)}" class="${i ? "" : "on"}" style="--h:${hue(a)}">@${escH(a)}</button>`).join("");
+  }
+
+  #pick(app) {
+    this.$.text.value = `@${app} `;
+    this.$.mention.hidden = true;
+    this.$.text.focus();
+  }
+
+  // 相手のアプリの Claude がその件でしたこと（発言と道具）を取り寄せて，吹き出しの下に開く
+  async #trace(btn) {
+    const host = btn.parentElement, open = host.querySelector(".tracebox");
+    if (open) { open.remove(); return; }
+    const box = document.createElement("div");
+    box.className = "tracebox";
+    box.textContent = T.traceLoading;
+    host.appendChild(box);
+    const r = await fetch(`${this.api}/peer-log?app=${encodeURIComponent(btn.dataset.app)}&id=${encodeURIComponent(btn.dataset.id)}`).catch(() => null);
+    const items = r && r.ok ? await r.json() : [];
+    box.innerHTML = items.length ? items.map((it) => it.kind === "peer_out" ? `<div class="tl">→ 「${escH(it.to)}」に頼んだ：${escH(String(it.text).slice(0, 200))}</div>`
+      : (it.blocks || []).map((b) => b.type === "text" && b.text ? md(b.text) : b.type === "tool_use" ? `<div class="tl">・${escH(b.name)}${toolHint(b.input)}</div>` : "").join("")).join("")
+      : escH(T.traceNone);
   }
 
   // アプリの会話の流れを受け取る．つなぐたびに，残っている会話を最初から受け取り直す
@@ -459,10 +526,22 @@ class ClaudeDock extends HTMLElement {
     if (k === "result") { s.cur = null; if (it.error) this.#log("e", T.cut); return; }
     if (k === "error") { s.cur = null; this.#log("e", escH(it.text)); return; }
     if (k === "notice") { this.#log("n", escH(it.text)); return; }
+    if (k === "mention_out") {  // 利用者が @ で話しかけた発言
+      s.cur = null;
+      this.#log("u", `<span class="to" style="--h:${hue(it.to)}">@${escH(it.to)}</span>${escH(it.text)}`);
+      return;
+    }
+    const traceBtn = (app) => it.id ? `<button class="trace" data-app="${escH(app)}" data-id="${escH(it.id)}" title="${T.traceTitle}">${T.trace}</button>` : "";
+    if (k === "peer_back" && it.mention) {  // @ で話しかけた相手の返事
+      s.cur = null;
+      const d = this.#log("other", `<div class="h">${escH(it.from)}</div>${md(it.text || "")}${traceBtn(it.from)}`);
+      d.style.setProperty("--h", hue(it.from));
+      return;
+    }
     if (k === "peer_out" || k === "peer_in" || k === "peer_back") {  // ほかのアプリとのやりとり
       s.cur = null;
-      const head = k === "peer_out" ? T.peerOut(it.to) : k === "peer_in" ? T.peerIn(it.from) : T.peerBack(it.from);
-      this.#log(`peer${k === "peer_out" ? " out" : ""}`, `<div class="h">${escH(head)}</div>${md(it.text || "")}`);
+      const head = k === "peer_out" ? T.peerOut(it.to) : k === "peer_in" ? (it.user ? T.peerInUser(it.from) : T.peerIn(it.from)) : T.peerBack(it.from);
+      this.#log(`peer${k === "peer_out" ? " out" : ""}`, `<div class="h">${escH(head)}</div>${md(it.text || "")}${k === "peer_back" ? traceBtn(it.from) : ""}`);
       return;
     }
   }
@@ -494,7 +573,10 @@ class ClaudeDock extends HTMLElement {
   #sendInput() {
     const ta = this.$.text, t = ta.value.trim();
     if (!t || this.readonly) return;
-    this.#post({ kind: "prompt", text: t, page: this.#page() });
+    const m = t.match(/^@(\S+)\s+([\s\S]+)$/);
+    if (m && (this.peerApps || []).includes(m[1])) this.#post({ kind: "mention", app: m[1], text: m[2], page: this.#page() });  // ほかのアプリの Claude へ
+    else this.#post({ kind: "prompt", text: t, page: this.#page() });
+    this.$.mention.hidden = true;
     const hist = (this.#store("chatHist") || []).filter((x) => x !== t);
     hist.push(t);
     this.#store("chatHist", hist.slice(-100));
@@ -513,6 +595,10 @@ class ClaudeDock extends HTMLElement {
       ta.setRangeText("\n", ta.selectionStart, ta.selectionEnd, "end");
       this.#fit();
       return;
+    }
+    if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !this.$.mention.hidden) {  // @ の候補を選ぶ
+      const b = this.$.mention.querySelector("button.on");
+      if (b) { e.preventDefault(); this.#pick(b.dataset.app); return; }
     }
     if (e.key === "Enter" && !e.altKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); this.#sendInput(); return; }
     if (e.key === "Escape" && s.busy) { e.preventDefault(); this.#post({ kind: "interrupt" }); return; }
