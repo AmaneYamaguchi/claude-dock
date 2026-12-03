@@ -148,6 +148,9 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 }
 `;
 
+// メンション：「@」の前が文の先頭・空白・英数字以外（日本語の直後でもよい．メールアドレスの「@」は除く）
+const MENTION_AT = /(?:^|[^A-Za-z0-9._%+-])@([^\s@]*)$/;
+const MENTION_ALL = /(?:^|[^A-Za-z0-9._%+-])@([^\s@]+)/g;
 // アプリの名前から色相（同じアプリはいつも同じ色）
 const hue = (name) => [...String(name)].reduce((h, c) => (h * 31 + c.codePointAt(0)) % 360, 7);
 // 経過の中の道具の使い方を短く（ファイル名や命令の頭）
@@ -261,6 +264,7 @@ class ClaudeDock extends HTMLElement {
       if (tb) this.#trace(tb);
     });
     this.$.text.addEventListener("input", () => this.#suggest());
+    this.$.text.addEventListener("click", () => this.#suggest());
     this.$.mention.addEventListener("mousedown", (e) => e.preventDefault());
     this.$.mention.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) this.#pick(b.dataset.app); });
     this.$.neu.addEventListener("click", () => { this.#leaveView(); this.#post({ kind: "new" }); });  // 今の会話は「会話を選ぶ」から開ける
@@ -390,13 +394,16 @@ class ClaudeDock extends HTMLElement {
     this.peerApps = r && r.ok ? await r.json() : [];
   }
 
-  // 先頭に「@」を打っている間，アプリの候補を入力欄の上に出す
+  // 入力位置の直前が「@名前」（文中のどこでもよい）の間，アプリの候補を入力欄の上に出す
   async #suggest() {
-    const m = this.$.text.value.match(/^@(\S*)$/);
-    const box = this.$.mention;
-    if (!m) { box.hidden = true; return; }
+    const ta = this.$.text, box = this.$.mention;
+    const before = ta.value.slice(0, ta.selectionStart);
+    const m = ta.selectionStart === ta.selectionEnd && before.match(MENTION_AT);
+    if (!m) { box.hidden = true; this.mentionAt = null; return; }
+    const snapshot = ta.value;
     if (!m[1] || !this.peerApps) await this.#loadApps();  // 「@」を打つたびに取り寄せ直す（後から起動したアプリも出す）
-    if (this.$.text.value !== m[0]) return;  // 取り寄せている間に打ち変わった
+    if (ta.value !== snapshot) return;  // 取り寄せている間に打ち変わった
+    this.mentionAt = [before.length - m[1].length - 1, before.length];  // 置き換える範囲（「@」から入力位置まで）
     // 候補：ほかのアプリ，最後にこの欄のアプリ（この欄の Claude に送るのと同じ）
     const all = [...(this.peerApps || []), ...(this.self ? [this.self] : [])];
     const hits = all.filter((a) => a.startsWith(m[1]));
@@ -407,9 +414,32 @@ class ClaudeDock extends HTMLElement {
   }
 
   #pick(app) {
-    this.$.text.value = `@${app} `;
+    const ta = this.$.text, [a, z] = this.mentionAt || [0, 0];
+    ta.setRangeText(`@${app} `, a, z, "end");
     this.$.mention.hidden = true;
-    this.$.text.focus();
+    this.mentionAt = null;
+    ta.focus();
+    this.#fit();
+  }
+
+  // 候補の選びを ↑↓ で動かす
+  #moveMention(d) {
+    const bs = [...this.$.mention.querySelectorAll("button")];
+    if (!bs.length) return;
+    const i = bs.findIndex((b) => b.classList.contains("on"));
+    const j = (i + d + bs.length) % bs.length;
+    bs.forEach((b, k) => b.classList.toggle("on", k === j));
+  }
+
+  // 文の中のメンション（知っているアプリの名前で始まる「@〜」）．名前の直後に空白が無くてもよい（長い名前を先に当てる）
+  #mentions(text) {
+    const names = [...(this.peerApps || []), ...(this.self ? [this.self] : [])].sort((x, y) => y.length - x.length);
+    const out = new Set();
+    for (const m of text.matchAll(MENTION_ALL)) {
+      const hit = names.find((n) => m[1].startsWith(n));
+      if (hit) out.add(hit);
+    }
+    return out;
   }
 
   // 相手のアプリの Claude がその件でしたこと（発言と道具）を取り寄せて，吹き出しの下に開く
@@ -600,9 +630,10 @@ class ClaudeDock extends HTMLElement {
   #sendInput() {
     const ta = this.$.text, t = ta.value.trim();
     if (!t || this.readonly) return;
-    const m = t.match(/^@(\S+)\s+([\s\S]+)$/);
-    if (m && (this.peerApps || []).includes(m[1])) this.#post({ kind: "mention", app: m[1], text: m[2], page: this.#page() });  // ほかのアプリの Claude へ
-    else this.#post({ kind: "prompt", text: t, page: this.#page() });
+    // 文中のメンション：ほかのアプリにはそれぞれ全文を送る．この欄のアプリ宛てか，ほかのアプリ宛てが無ければ，この欄の Claude に送る
+    const to = this.#mentions(t), others = [...to].filter((a) => a !== this.self);
+    for (const app of others) this.#post({ kind: "mention", app, text: t, page: this.#page() });
+    if (!others.length || to.has(this.self)) this.#post({ kind: "prompt", text: t, page: this.#page() });
     this.$.mention.hidden = true;
     const hist = (this.#store("chatHist") || []).filter((x) => x !== t);
     hist.push(t);
@@ -623,9 +654,13 @@ class ClaudeDock extends HTMLElement {
       this.#fit();
       return;
     }
-    if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !this.$.mention.hidden) {  // @ の候補を選ぶ
-      const b = this.$.mention.querySelector("button.on");
-      if (b) { e.preventDefault(); this.#pick(b.dataset.app); return; }
+    if (!this.$.mention.hidden) {  // @ の候補：↑↓ で選び，Enter・Tab で決め，Esc で閉じる
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); this.#moveMention(e.key === "ArrowDown" ? 1 : -1); return; }
+      if (e.key === "Escape") { e.preventDefault(); this.$.mention.hidden = true; return; }
+      if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
+        const b = this.$.mention.querySelector("button.on");
+        if (b) { e.preventDefault(); this.#pick(b.dataset.app); return; }
+      }
     }
     if (e.key === "Enter" && !e.altKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); this.#sendInput(); return; }
     if (e.key === "Escape" && s.busy) { e.preventDefault(); this.#post({ kind: "interrupt" }); return; }
