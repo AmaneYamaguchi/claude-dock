@@ -20,9 +20,13 @@
 - GET  /api/chat/stream       Server-Sent Events．最初に残っている会話を送り，あとは増えるたびに送る
 - GET  /api/chat/sessions     この作業場所の前の会話の一覧
 - GET  /api/chat/history?id=  前の会話を読むだけ
-- POST /api/chat              画面からの操作（prompt・answer・interrupt・mode・new・resume）
+- POST /api/chat              画面からの操作（prompt・answer・interrupt・mode・new・resume・copy）
+- GET  /claude-dock/comments.js  コメントの部品（<claude-comments>）
+- GET  /api/comments?page=&rev=  コメントの一覧（rev が今と同じなら {"same": true} だけ返す）．DockConfig.comments を有効にしたときだけ
+- POST /api/comments          コメントの操作（add・edit・reply・state・delete）．書いた人は接続元で決める（who=）
 
 使ってよい接続元は allow で決める（既定はこの PC と Tailscale だけ．Claude はこの PC で道具を使うので，同じ LAN の他の人には開かない）．
+コメントを読み書きしてよい接続元は allow_comment で別に決める（既定は allow と同じ．外から招いた人にコメントだけ許すときなど）．
 POST は同じオリジンの画面からだけ受ける（ほかのサイトを開いているブラウザから localhost へ送らせる手口を断る）．
 """
 
@@ -37,9 +41,12 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from claude_dock.comments import CLAUDE, get_store
+from claude_dock.identity import who as default_who
 from claude_dock.session import DockConfig, get_chat
 
 API = "/api/chat"
+COMMENTS = "/api/comments"
 STATIC_PREFIX = "/claude-dock/"
 STATIC = Path(__file__).resolve().parent / "static"
 _TAILSCALE = ipaddress.ip_network("100.64.0.0/10")  # Tailscale（CGNAT の範囲）
@@ -93,12 +100,33 @@ def _static(h: BaseHTTPRequestHandler, name: str) -> bool:
     return True
 
 
-def handle_get(h: BaseHTTPRequestHandler, config: DockConfig,
-               allow: Callable[[BaseHTTPRequestHandler], bool] = _default_allow) -> bool:
-    """会話の欄の GET なら答えて True．ほかの道なら何もせず False．"""
+Allow = Callable[[BaseHTTPRequestHandler], bool]
+Who = Callable[[BaseHTTPRequestHandler], dict]
+
+
+def _default_who(h: BaseHTTPRequestHandler) -> dict:
+    return default_who(h.client_address[0])
+
+
+def handle_get(h: BaseHTTPRequestHandler, config: DockConfig, allow: Allow = _default_allow,
+               allow_comment: Allow | None = None, who: Who = _default_who) -> bool:
+    """会話の欄・コメントの GET なら答えて True．ほかの道なら何もせず False．"""
     url = urlparse(h.path)
     if url.path.startswith(STATIC_PREFIX):
         return _static(h, url.path[len(STATIC_PREFIX):]) or (h.send_error(HTTPStatus.NOT_FOUND) or True)
+    if url.path == COMMENTS and config.comments_path:
+        if not (allow_comment or allow)(h):
+            h.send_error(HTTPStatus.FORBIDDEN)
+            return True
+        q = parse_qs(url.query)
+        store = get_store(config.comments_path)
+        rev = store.rev()
+        if q.get("rev", [""])[0] == rev:
+            _json(h, {"rev": rev, "same": True})
+        else:
+            page = q.get("page", [None])[0]
+            _json(h, {"rev": rev, "items": store.list(page), "pending": len(store.pending()), "me": who(h)})
+        return True
     if url.path != API and not url.path.startswith(API + "/"):
         return False
     if not allow(h):
@@ -151,24 +179,51 @@ def _stream(h: BaseHTTPRequestHandler, chat) -> None:
         pass
 
 
-def handle_post(h: BaseHTTPRequestHandler, config: DockConfig,
-                allow: Callable[[BaseHTTPRequestHandler], bool] = _default_allow) -> bool:
-    """会話の欄への POST なら受けて True．ほかの道なら何もせず False．"""
-    if urlparse(h.path).path != API:
-        return False
-    if not allow(h) or not same_origin(h):
+def _body(h: BaseHTTPRequestHandler, ok: bool) -> dict | None:
+    """同じオリジンからの JSON の本文．だめなら断りを返して None．"""
+    if not ok or not same_origin(h):
         h.send_error(HTTPStatus.FORBIDDEN)
-        return True
+        return None
     if not (h.headers.get("Content-Type") or "").startswith("application/json"):
         h.send_error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE)  # 別のサイトのフォームからの送信（text/plain など）は断る
-        return True
+        return None
     try:
         data = json.loads(h.rfile.read(int(h.headers.get("Content-Length", 0))))
     except ValueError:
-        h.send_error(HTTPStatus.BAD_REQUEST)
-        return True
+        data = None
     if not isinstance(data, dict):
         h.send_error(HTTPStatus.BAD_REQUEST)
+        return None
+    return data
+
+
+def handle_post(h: BaseHTTPRequestHandler, config: DockConfig, allow: Allow = _default_allow,
+                allow_comment: Allow | None = None, who: Who = _default_who) -> bool:
+    """会話の欄・コメントへの POST なら受けて True．ほかの道なら何もせず False．"""
+    path = urlparse(h.path).path
+    if path == COMMENTS and config.comments_path:
+        data = _body(h, (allow_comment or allow)(h))
+        if data is None:
+            return True
+        by = CLAUDE if data.get("as") == "claude" and allow(h) else who(h)  # Claude として書けるのは会話の欄を使える接続元だけ
+        kw = {k: data.get(k) for k in ("id", "page", "key", "quote", "start", "text", "state", "note", "i")}
+        try:
+            c = get_store(config.comments_path).apply(str(data.get("op")), by, **kw)
+        except KeyError:
+            h.send_error(HTTPStatus.NOT_FOUND)
+            return True
+        except PermissionError as e:
+            _json(h, {"error": str(e)}, HTTPStatus.FORBIDDEN)
+            return True
+        except (ValueError, TypeError) as e:
+            _json(h, {"error": str(e)}, HTTPStatus.BAD_REQUEST)
+            return True
+        _json(h, {"comment": c})
+        return True
+    if path != API:
+        return False
+    data = _body(h, allow(h))
+    if data is None:
         return True
     get_chat(config).submit(data)
     _json(h, {"ok": True})

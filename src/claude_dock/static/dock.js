@@ -37,7 +37,7 @@ const T = {
   placeholderTouch: "Claude への発言",  // スマホ・タブレット（キーの説明は使えない）
 };
 
-const CSS = `
+const STYLE = `
 :host {
   --dock-bg: #ffffff; --dock-fg: #1f2328; --dock-muted: #6b7280; --dock-line: #e2e2de; --dock-bar: #efefeb;
   --dock-accent: #d97757; --dock-bubble: #f3f4f6; --dock-width: 420px;
@@ -180,7 +180,7 @@ class ClaudeDock extends HTMLElement {
     this.context ??= "";  // 部品が定義される前に入れられた値はそのまま使う
     this.s = { es: null, cur: null, curText: "", busy: false, ok: null, replay: false, session: null, state: "", hi: null, draft: "" };
     const root = this.attachShadow({ mode: "open" });
-    root.innerHTML = `<style>${CSS}</style>
+    root.innerHTML = `<style>${STYLE}</style>
       <button class="launch" title="Claude と話す" aria-label="Claude と話す">${LOGO}</button>
       <div class="panel">
         <div class="bar">

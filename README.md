@@ -7,6 +7,8 @@ tat app（thematic_analysis_tool）の会話の欄から切り出した．
 - `claude_dock.session`：Claude Agent SDK のセッション（Web サーバーに依存しない）
 - `claude_dock.httpserver`：標準ライブラリの `http.server` につなぐ部分
 - `claude_dock/static/dock.js`：画面の部品 `<claude-dock>`
+- `claude_dock.comments` と `static/comments.js`：画面へのコメントと Claude による回収（`<claude-comments>`）
+- `examples/demo.py`：見本のアプリ（`pixi run python examples/demo.py` で http://127.0.0.1:8790/）
 
 ## 組み込み方（http.server のアプリ）
 
@@ -45,6 +47,24 @@ class Handler(BaseHTTPRequestHandler):
 ```
 
 属性・メソッドの一覧は `dock.js` の頭にある．
+
+## 画面へのコメント
+
+```python
+CONFIG = DockConfig(cwd=REPO, ..., comments=True)  # 置き場は既定の <作業場所>/.claude-dock/comments.jsonl（Git に入れない）
+# comments=Path("data/comments.jsonl") のように置き場を変えられる
+```
+
+```html
+<script type="module" src="/claude-dock/comments.js"></script>
+<claude-comments page="定義"></claude-comments>
+<section data-comment-key="theme1.definition">…</section>  <!-- コメントを付けられる所に印 -->
+```
+
+- 印の中の文字を選んで 💬，または「コメント」を押してから印の付いた所を押す
+- 「回収 n」で Claude の欄に「コメントを回収して」を送る．Claude は `python -m claude_dock.comments <ファイル> pending|reply|state` で読み書きする（手順は会話の説明に自動で入る）
+- 状態：未回収 → 確認待ち（Claude が応えた）→ 済み（人が押す）．人が返事を書くと未回収に戻る
+- 外から招いた人にコメントだけ許すときは `handle_get(..., allow_comment=...)`
 
 ## 安全のために
 

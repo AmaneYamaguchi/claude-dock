@@ -58,10 +58,25 @@ class DockConfig:
     model: str | None = None
     default_mode: str = "auto"  # 許可の確かめ方の既定（tat では利用者の判断で自動に，2026-11-29）
     saved: Path = CACHE / "sessions.json"  # 作業場所ごとの最後の会話の番号
+    # 画面のコメント（claude_dock.comments）．使うツールだけ True（置き場は既定の <作業場所>/.claude-dock/comments.jsonl）か置き場を渡す
+    comments: Path | bool = False
+
+    @property
+    def comments_path(self) -> Path | None:
+        from claude_dock.comments import default_path
+
+        if self.comments is True:
+            return default_path(self.cwd)
+        return Path(self.comments) if self.comments else None
 
     def system_append(self) -> str:
         pre = "，".join(self.pre_allowed) if self.pre_allowed else "ない"
-        return BASE_NOTE.format(app_name=self.app_name, tag=CONTEXT_TAG, pre=pre) + self.app_note
+        note = BASE_NOTE.format(app_name=self.app_name, tag=CONTEXT_TAG, pre=pre)
+        if self.comments_path:
+            from claude_dock.comments import claude_note
+
+            note += claude_note(self.comments_path)
+        return note + self.app_note
 
 
 def _blocks(content) -> list[dict]:
