@@ -12,11 +12,7 @@ tat app（thematic_analysis_tool）の会話の欄から切り出した．
 
 ## 組み込み方（http.server のアプリ）
 
-```toml
-# pyproject.toml（pixi）
-[tool.pixi.pypi-dependencies]
-claude-dock = { path = "../claude-dock", editable = true }
-```
+入れ方は下の「運用」（submodule）を参照．
 
 ```python
 from claude_dock import DockConfig
@@ -65,6 +61,30 @@ CONFIG = DockConfig(cwd=REPO, ..., comments=True)  # 置き場は既定の <作�
 - 「回収 n」で Claude の欄に「コメントを回収して」を送る．Claude は `python -m claude_dock.comments <ファイル> pending|reply|state` で読み書きする（手順は会話の説明に自動で入る）
 - 状態：未回収 → 確認待ち（Claude が応えた）→ 済み（人が押す）．人が返事を書くと未回収に戻る
 - 外から招いた人にコメントだけ許すときは `handle_get(..., allow_comment=...)`
+
+## 運用：各リポジトリに submodule として入れる
+
+```sh
+git submodule add https://github.com/AmaneYamaguchi/claude-dock external/claude-dock
+```
+
+```toml
+# pyproject.toml（pixi）
+[tool.pixi.pypi-dependencies]
+claude-dock = { path = "external/claude-dock", editable = true }
+```
+
+取り出すときは `git clone --recursive`（取り出し済みなら `git submodule update --init`）．
+
+**使う側のリポジトリで claude-dock を直すときは，submodule の中で必ずブランチを切る**（main に直に積まない）．
+複数のリポジトリが同じ claude-dock を使うので，あるアプリの都合の変更が，ほかのアプリに確かめないまま入らないようにするため．
+
+1. submodule の中で `git switch -c <使う側のリポジトリ名>/<内容>`（例：`tat/comment-labels`）
+   （取り出した直後の submodule はブランチに乗っていないので，そのまま直すとコミットが宙に浮く）
+2. 直して，submodule の中でコミットし，そのブランチを push する
+3. 外側のリポジトリで，submodule の版（どのコミットを使うか）をコミットする（ブランチのコミットを指したままでよい）
+4. ほかのアプリでも問題ないと確かめてから，claude-dock の main に取り込む（Pull Request）
+5. ほかのリポジトリは `git submodule update --remote external/claude-dock` で main の新しい版を取り込み，その版をコミットする
 
 ## 安全のために
 
