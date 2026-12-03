@@ -259,7 +259,7 @@ class Chat:
 
     def state(self) -> dict:
         return {"kind": "state", "session": self.session_id or self.lost, "busy": self.busy, "mode": self.mode,
-                "modes": PERMISSION_MODES}
+                "modes": PERMISSION_MODES, "peer": self.config.peer_name}
 
     def _mine(self) -> set[str]:
         """印がまだ無くてもアプリの会話とみなすもの: 前に覚えた最後の会話と，この起動で作った会話．"""

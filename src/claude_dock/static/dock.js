@@ -35,6 +35,7 @@ const T = {
   answered: { allow: "許可した", always: "いつも許可にした", deny: "断った" },
   peerOut: (a) => `→ 「${a}」に頼んだこと`, peerIn: (a) => `← 「${a}」からの頼み`, peerBack: (a) => `← 「${a}」からの結果`,
   noApps: "話しかけられるほかのアプリが動いていません", noMatch: "その名前のアプリはありません",
+  selfMark: "（この欄）", selfTitle: "この欄の Claude に送る（ふつうに送るのと同じ）",
   peerInUser: (a) => `← 「${a}」の欄から（利用者）`, trace: "経過", traceTitle: "相手のアプリの Claude がこの件でしたこと（発言と使った道具）を見る",
   traceNone: "経過は見つかりませんでした（相手の会話が切り替わったか，まだ終わっていません）", traceLoading: "読み込んでいます…",
   placeholder: "/ で入力　Enter で送信　Shift+Enter で改行",  // キーボードのある端末
@@ -396,11 +397,13 @@ class ClaudeDock extends HTMLElement {
     if (!m) { box.hidden = true; return; }
     if (!m[1] || !this.peerApps) await this.#loadApps();  // 「@」を打つたびに取り寄せ直す（後から起動したアプリも出す）
     if (this.$.text.value !== m[0]) return;  // 取り寄せている間に打ち変わった
-    const hits = (this.peerApps || []).filter((a) => a.startsWith(m[1]));
+    // 候補：ほかのアプリ，最後にこの欄のアプリ（この欄の Claude に送るのと同じ）
+    const all = [...(this.peerApps || []), ...(this.self ? [this.self] : [])];
+    const hits = all.filter((a) => a.startsWith(m[1]));
     box.hidden = false;
     box.innerHTML = hits.length
-      ? hits.map((a, i) => `<button data-app="${escH(a)}" class="${i ? "" : "on"}" style="--h:${hue(a)}">@${escH(a)}</button>`).join("")
-      : `<span class="none">${(this.peerApps || []).length ? T.noMatch : T.noApps}</span>`;
+      ? hits.map((a, i) => `<button data-app="${escH(a)}" class="${i ? "" : "on"}" style="--h:${hue(a)}" title="${a === this.self ? T.selfTitle : ""}">@${escH(a)}${a === this.self ? T.selfMark : ""}</button>`).join("")
+      : `<span class="none">${all.length ? T.noMatch : T.noApps}</span>`;
   }
 
   #pick(app) {
@@ -499,6 +502,7 @@ class ClaudeDock extends HTMLElement {
     if (k === "state") {
       if (s.replay) this.#endReplay();
       if (it.session !== s.session) { s.session = it.session; this.#loadSessions(); }
+      if (it.peer !== undefined) this.self = it.peer;  // このアプリのアプリどうしの会話での名前（@ の候補の先頭に出す）
       s.busy = it.busy;
       s.state = it.busy ? T.thinking : (it.session ? T.waiting : T.fresh);
       this.#stat(box.querySelector(".p:not(.done)") ? T.waitPerm : s.state, it.busy);
