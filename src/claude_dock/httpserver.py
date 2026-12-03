@@ -25,6 +25,9 @@
 - GET  /claude-dock/api/comments?page=&rev=  コメントの一覧（rev が今と同じなら {"same": true} だけ返す）．DockConfig.comments を有効にしたときだけ
 - POST /claude-dock/api/peer         ほかのアプリの Claude からの頼み（この PC から，合言葉 X-Dock-Token が合うときだけ）
 - POST /claude-dock/api/peer-result  頼んだことの結果（同じ）
+- POST /claude-dock/api/peer-log     頼みに応えた回の経過を返す（同じ）
+- GET  /api/chat/apps                @ で話しかけられるアプリの一覧
+- GET  /api/chat/peer-log?app=&id=   ほかのアプリに頼んだこと・話しかけたことの，相手の側の経過
 - POST /claude-dock/api/comments  コメントの操作（add・edit・reply・state・delete）．書いた人は接続元で決める（who=）
 
 使ってよい接続元は allow で決める（既定はこの PC と Tailscale だけ．Claude はこの PC で道具を使うので，同じ LAN の他の人には開かない）．
@@ -52,6 +55,7 @@ API = "/api/chat"
 COMMENTS = "/claude-dock/api/comments"  # アプリの道とぶつからないように，部品の道の下に置く
 PEER = "/claude-dock/api/peer"
 PEER_RESULT = "/claude-dock/api/peer-result"
+PEER_LOG = "/claude-dock/api/peer-log"
 STATIC_PREFIX = "/claude-dock/"
 STATIC = Path(__file__).resolve().parent / "static"
 _TAILSCALE = ipaddress.ip_network("100.64.0.0/10")  # Tailscale（CGNAT の範囲）
@@ -167,6 +171,13 @@ def handle_get(h: BaseHTTPRequestHandler, config: DockConfig, allow: Allow = _de
     if url.path == API + "/sessions":
         _json(h, chat.sessions())
         return True
+    if url.path == API + "/apps":
+        _json(h, chat.peer_apps() if config.peer_name else [])
+        return True
+    if url.path == API + "/peer-log":
+        q = parse_qs(url.query)
+        _json(h, chat.fetch_peer_log(q.get("app", [""])[0], q.get("id", [""])[0]) if config.peer_name else [])
+        return True
     if url.path == API + "/history":
         sid = parse_qs(url.query).get("id", [""])[0]
         if not _SID.fullmatch(sid):
@@ -232,11 +243,14 @@ def handle_post(h: BaseHTTPRequestHandler, config: DockConfig, allow: Allow = _d
                 allow_comment: Allow | None = None, who: Who = _default_who) -> bool:
     """会話の欄・コメントへの POST なら受けて True．ほかの道なら何もせず False．"""
     path = urlparse(h.path).path
-    if path in (PEER, PEER_RESULT):
+    if path in (PEER, PEER_RESULT, PEER_LOG):
         data = _body(h, _peer_ok(h, config))
         if data is None:
             return True
         chat = get_chat(config)
+        if path == PEER_LOG:
+            _json(h, {"items": chat.peer_log(str(data.get("id") or ""))})
+            return True
         (chat.peer_request if path == PEER else chat.peer_result)(data)
         _json(h, {"ok": True})
         return True
