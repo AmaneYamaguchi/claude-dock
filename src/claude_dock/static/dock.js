@@ -100,12 +100,12 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 .log .t { color: var(--dock-muted); font-size: 12px; overflow-wrap: anywhere; }
 .log .n { color: #92400e; font-size: 12px; }
 .log .e { color: #b91c1c; font-size: 12px; }
-/* 吹き出しの行：左にアプリのアイコン（同じアプリが続くときは先頭だけ） */
+/* 吹き出しの行：左上にアプリのアイコン（どの吹き出しにも出す．長い吹き出しを読み進めても欄の上端に残る） */
 .log .row { display: flex; gap: 6px; align-items: flex-start; align-self: flex-start; max-width: 100%; min-width: 0; }
 .log .row > :not(.av) { min-width: 0; max-width: calc(100% - 32px); align-self: auto; }
 .log .row .av { flex: none; width: 26px; height: 26px; border-radius: 6px; color: #fff; font-size: 11px; font-weight: 700; letter-spacing: -.02em;
-  display: flex; align-items: center; justify-content: center; font-family: Georgia, "Times New Roman", serif; margin-top: 1px; }
-.log .row.cont .av { visibility: hidden; height: 0; }
+  display: flex; align-items: center; justify-content: center; font-family: Georgia, "Times New Roman", serif; margin-top: 1px;
+  align-self: flex-start; position: sticky; top: 0; z-index: 1; }
 .log .row .peer.out { align-self: auto; }
 /* @ で話しかけたほかのアプリ：宛先の札，相手の返事の吹き出し（色はアプリごと），候補の一覧 */
 .log .u .to { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 8px; font-size: 12px; background: hsl(var(--h) 70% 88%); color: hsl(var(--h) 60% 25%); }
@@ -511,8 +511,8 @@ class ClaudeDock extends HTMLElement {
 
   #stat(t, busy) { this.$.stat.textContent = t; this.$.stat.classList.toggle("busy", !!busy); }
 
-  // 欄に一つ足す．speaker（アプリの名前）があれば，左にそのアプリのアイコンを付けた吹き出しの行にする
-  // （同じアプリの発言が続くときはアイコンを先頭だけに）．返すのは吹き出しそのもの（流れの途中で中身を書き換える）
+  // 欄に一つ足す．speaker（アプリの名前）があれば，左上にそのアプリのアイコンを付けた吹き出しの行にする．
+  // 返すのは吹き出しそのもの（流れの途中で中身を書き換える）
   #log(cls, html, speaker) {
     const box = this.$.log;
     const near = this.s.replay || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
@@ -521,12 +521,11 @@ class ClaudeDock extends HTMLElement {
     d.innerHTML = html;
     if (speaker) {
       const row = document.createElement("div");
-      row.className = "row" + (this.lastSpeaker === speaker ? " cont" : "");
+      row.className = "row";
       row.innerHTML = this.#avatar(speaker);
       row.appendChild(d);
       box.appendChild(row);
     } else box.appendChild(d);
-    this.lastSpeaker = speaker || null;
     if (near) box.scrollTop = box.scrollHeight;
     return d;
   }
@@ -577,7 +576,7 @@ class ClaudeDock extends HTMLElement {
     const s = this.s, k = it.kind, box = this.$.log;
     // つないだ直後は残っている会話がまとめて届く（reset → 記録 → state）．一番下に着くまで手でのスクロールを止める
     if (k === "self") { this.#setSelf(it); return; }  // このアプリの名前とアイコン（つないだ直後に届く）
-    if (k === "reset") { this.lastSpeaker = null; box.innerHTML = ""; s.cur = null; s.replay = true; box.classList.add("replay"); this.classList.add("replay"); return; }
+    if (k === "reset") { box.innerHTML = ""; s.cur = null; s.replay = true; box.classList.add("replay"); this.classList.add("replay"); return; }
     if (k === "state") {
       if (s.replay) this.#endReplay();
       if (it.session !== s.session) { s.session = it.session; this.#loadSessions(); }
