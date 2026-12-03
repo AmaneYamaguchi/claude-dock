@@ -80,6 +80,25 @@ const escH = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "
 const isField = (el) => el && /^(TEXTAREA|INPUT)$/.test(el.tagName);
 const fmt = (t) => new Date(t * 1000).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
+// textarea・input の中の index 文字目の画面上の位置（同じ体裁の見えない写しの箱に文字を並べて測る）
+function caretRect(ta, index) {
+  const doc = ta.ownerDocument, cs = getComputedStyle(ta), m = doc.createElement("div");
+  for (const k of ["boxSizing", "width", "fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "lineHeight", "textTransform",
+    "wordSpacing", "textIndent", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth", "borderRightWidth",
+    "borderBottomWidth", "borderLeftWidth", "borderStyle", "tabSize"]) m.style[k] = cs[k];
+  Object.assign(m.style, { position: "absolute", visibility: "hidden", top: "0", left: "-9999px", overflow: "hidden",
+    whiteSpace: ta.tagName === "INPUT" ? "pre" : "pre-wrap", overflowWrap: "break-word", wordBreak: cs.wordBreak });
+  m.textContent = ta.value.slice(0, index);
+  const mark = doc.createElement("span");
+  mark.textContent = ta.value.slice(index, index + 1) || "\u200b";
+  m.appendChild(mark);
+  doc.body.appendChild(m);
+  const r = ta.getBoundingClientRect(), x = mark.offsetLeft - ta.scrollLeft, y = mark.offsetTop - ta.scrollTop, h = mark.offsetHeight;
+  m.remove();
+  const left = r.left + Math.min(x, r.width), top = r.top + Math.max(0, Math.min(y, r.height - h));
+  return { right: left, top, bottom: top + h };
+}
+
 class ClaudeComments extends HTMLElement {
   constructor() {
     super();
@@ -210,8 +229,7 @@ class ClaudeComments extends HTMLElement {
     if (isField(act) && act.closest("[data-comment-key]") && act.selectionEnd > act.selectionStart) {
       const el = act.closest("[data-comment-key]");
       sel = { key: el.dataset.commentKey, quote: act.value.slice(act.selectionStart, act.selectionEnd), start: act.selectionStart };
-      rect = act.getBoundingClientRect();
-      rect = { right: rect.right - 4, top: rect.top + 4, bottom: rect.top + 4 };
+      rect = caretRect(act, act.selectionEnd);  // 選んだ文字の終わりの位置
     } else {
       const s = doc.getSelection();
       if (s && s.rangeCount && !s.isCollapsed) {
@@ -223,16 +241,17 @@ class ClaudeComments extends HTMLElement {
           pre.setStart(el, 0);
           pre.setEnd(range.startContainer, range.startOffset);
           sel = { key: el.dataset.commentKey, quote, start: pre.toString().length };
-          rect = range.getBoundingClientRect();
+          const rs = range.getClientRects();  // 選んだ範囲の最後の行の右端
+          rect = rs.length ? rs[rs.length - 1] : range.getBoundingClientRect();
         }
       }
     }
     this.sel = sel;
     const b = this.$.sel;
     b.hidden = !sel;
-    if (sel) {
-      b.style.left = `${Math.min(rect.right + 4, innerWidth - 36)}px`;
-      b.style.top = `${Math.max(4, rect.top - 30)}px`;
+    if (sel) {  // 選んだ文字の終わりのすぐ上（上に余地がなければすぐ下）
+      b.style.left = `${Math.max(4, Math.min(rect.right + 2, innerWidth - 36))}px`;
+      b.style.top = `${rect.top - 30 >= 4 ? rect.top - 30 : rect.bottom + 4}px`;
     }
   }
 
