@@ -5,8 +5,10 @@ Web サーバーには依存しない．SDK は別のスレッドの asyncio の
 Web サーバー側（http.py など）は，submit()（画面からの操作）と wait()（溜まった項目を待って受け取る）だけを使う．
 
 - 許可の確認は画面のボタンで答える（DockConfig.pre_allowed の道具は確かめない）
-- 前の会話はそのまま続ける．ただし別の所（ターミナルなど）で今も開かれている会話だけは分けて続ける（fork）．
-  そちらの記録と枝分かれしないように．開かれているかは Claude Code の ~/.claude/sessions/<pid>.json で見る
+- アプリの会話とターミナルの会話を分ける（利用者の判断，2026-12-03）．アプリが続けるのは，アプリで始めた会話（印 APP_TAG を付ける）だけ．
+  ターミナルの会話は読むだけで，「写して続ける」と言われたときだけ写し（fork）を作る．写しが勝手に増えないように
+- アプリの会話でも，別の所（ターミナルで claude --resume など）で今開かれていれば続けない（同じ記録に 2 か所から書くと枝分かれする）．
+  開かれているかは Claude Code の ~/.claude/sessions/<pid>.json で見る
 - 最後の会話の番号を作業場所ごとに覚えておき（saved），アプリを起動し直しても同じ会話に書き足す（会話を増やさない）
 """
 
@@ -33,6 +35,7 @@ os.environ.setdefault("CLAUDE_CODE_STREAM_CLOSE_TIMEOUT", "180000")
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "claude-dock"
 PERMISSION_MODES = {"default": "毎回確かめる", "auto": "自動（危なそうなものだけ止める）"}
 CONTEXT_TAG = "app-context"  # 利用者の発言の頭に添える，開いているページの知らせ
+APP_TAG = "claude-dock"  # アプリで始めた会話に付ける印（Claude Code の会話の tag．記録の中に残る）
 
 BASE_NOTE = """
 ## この会話が動いている場所
@@ -120,6 +123,12 @@ def remember_session(saved: Path, cwd: Path, sid: str) -> None:
         saved.write_text(json.dumps(d))
 
 
+def is_app_session(info, extra: set[str] = frozenset()) -> bool:
+    """アプリで始めた会話か．印があるか，印を付ける前に欄で始めた会話（最初の発言にページの知らせ）か，extra に入っているか．"""
+    return (info.tag == APP_TAG or (info.first_prompt or "").lstrip().startswith(f"<{CONTEXT_TAG}>")
+            or info.session_id in extra)
+
+
 class Chat:
     """1 つの Claude のセッション．画面を開き直しても続くよう，接続とは切り離して持つ．
     スレッドから呼ぶのは submit()・sessions()・history()・wait()・state() だけ（ほかはループのスレッドで動く）．"""
@@ -138,6 +147,7 @@ class Chat:
         self.pending: dict[str, asyncio.Future] = {}  # 許可の確認の答え待ち
         self._n = 0
         self._reader = None
+        self._tagged: set[str] = set()
         self.loop = asyncio.new_event_loop()
         threading.Thread(target=self.loop.run_forever, name="claude-dock", daemon=True).start()
         last = saved_session(config.saved, config.cwd)
@@ -161,15 +171,43 @@ class Chat:
         return {"kind": "state", "session": self.session_id or self.lost, "busy": self.busy, "mode": self.mode,
                 "modes": PERMISSION_MODES}
 
+    def _mine(self) -> set[str]:
+        """印がまだ無くてもアプリの会話とみなすもの: 前に覚えた最後の会話と，この起動で作った会話．"""
+        last = saved_session(self.config.saved, self.config.cwd)
+        return self._tagged | ({last} if last else set())
+
     def sessions(self) -> list[dict]:
+        """この作業場所の会話の一覧．app はアプリの会話か（違うものはターミナルなどの会話で，読むだけ）．"""
         from claude_agent_sdk import list_sessions
 
         try:
             infos = list_sessions(directory=self.cwd, limit=30)
         except Exception:  # noqa: BLE001
             return []
+        mine = self._mine()
         return [{"id": s.session_id, "title": s.custom_title or s.summary or s.first_prompt or s.session_id,
-                 "t": (s.last_modified or 0) / 1000} for s in infos]
+                 "t": (s.last_modified or 0) / 1000, "app": is_app_session(s, mine)} for s in infos]
+
+    def is_app(self, sid: str) -> bool:
+        from claude_agent_sdk import get_session_info
+
+        try:
+            info = get_session_info(sid, directory=self.cwd)
+        except Exception:  # noqa: BLE001
+            return False
+        return info is not None and is_app_session(info, self._mine())
+
+    def _tag(self, sid: str) -> None:
+        """アプリの会話に印を付ける（一度だけ．記録ができる最初の返事の後に呼ぶ）．"""
+        from claude_agent_sdk import get_session_info, tag_session
+
+        if sid in self._tagged:
+            return
+        self._tagged.add(sid)
+        with contextlib.suppress(Exception):  # 印が付かなくても，この起動の間は _tagged で見分ける
+            info = get_session_info(sid, directory=self.cwd)
+            if info is not None and info.tag != APP_TAG:
+                tag_session(sid, APP_TAG, directory=self.cwd)
 
     def history(self, sid: str) -> list[dict]:
         """前の会話を読むだけ（読むだけの閲覧者用．会話をつながない）．"""
@@ -211,8 +249,8 @@ class Chat:
             return PermissionResultAllow(updated_permissions=context.suggestions)
         return PermissionResultAllow()
 
-    async def start(self, resume: str | None = None, fork: bool = True) -> None:
-        """新しい会話か，resume の会話の続き．fork なら分けて続け，そうでなければ同じ会話に書き足す（切れた後のつなぎ直し）．"""
+    async def start(self, resume: str | None = None, fork: bool = False) -> None:
+        """新しい会話か，resume の会話の続き．fork なら写しを作って続け（ターミナルの会話を写すとき），そうでなければ同じ会話に書き足す．"""
         from claude_agent_sdk import (
             ClaudeAgentOptions,
             ClaudeSDKClient,
@@ -233,7 +271,7 @@ class Chat:
             allowed_tools=list(self.config.pre_allowed),
             include_partial_messages=True,
             resume=resume,
-            fork_session=bool(resume) and fork,  # 元の会話（ターミナルで動いているかもしれない）は書き換えない
+            fork_session=bool(resume) and fork,  # 写すときは元の会話（ターミナルの会話）を書き換えない
             model=self.config.model,
             permission_mode=self.mode,
             max_buffer_size=MAX_BUFFER,
@@ -245,8 +283,8 @@ class Chat:
             for m in get_session_messages(resume, directory=self.cwd):
                 for item in self._history_items(m):
                     self.emit(item)
-            self.emit({"kind": "notice", "text": "この会話は別の所（ターミナルなど）で開かれているので，分けて続けます" if fork
-                       else "この会話の続きです"})
+            self.emit({"kind": "notice", "text": "ターミナルの会話を写しました．ここからはアプリの会話として続きます（元の会話は変わりません）"
+                       if fork else "この会話の続きです"})
         self.emit(self.state(), keep=False)
 
     async def _restore(self, sid: str) -> None:
@@ -325,6 +363,8 @@ class Chat:
                 elif isinstance(msg, ResultMessage):
                     self.busy = False
                     self.session_id = msg.session_id or self.session_id
+                    if self.session_id and self.session_id not in self._tagged:
+                        await asyncio.to_thread(self._tag, self.session_id)
                     self.emit({"kind": "result", "ms": msg.duration_ms, "error": msg.is_error})
                     self.emit(self.state(), keep=False)
         except asyncio.CancelledError:
@@ -364,7 +404,10 @@ class Chat:
             if not text:
                 return
             if not self.client:
-                await (self.start(resume=self.lost, fork=False) if self.lost else self.start())
+                if self.lost and self.lost in live_sessions():
+                    self.emit({"kind": "error", "text": self._elsewhere()})
+                    return
+                await (self.start(resume=self.lost) if self.lost else self.start())
             self.emit({"kind": "user", "blocks": [{"type": "text", "text": text}]})
             self.busy = True
             self.emit(self.state(), keep=False)
@@ -386,11 +429,24 @@ class Chat:
             self.emit(self.state(), keep=False)
         elif kind == "new":
             await self.start()
-        elif kind == "resume" and data.get("id"):
+        elif kind == "resume" and data.get("id"):  # アプリの会話を続ける
             sid = data["id"]
             if sid == (self.session_id or self.lost) and self.client:
                 return  # 今の会話
-            await self.start(resume=sid, fork=sid in live_sessions() and sid != self.session_id)
+            if not await asyncio.to_thread(self.is_app, sid):
+                self.emit({"kind": "error", "text": "ターミナルの会話はアプリからは続けられません（読むか，写して続けてください）"})
+                return
+            if sid in live_sessions():
+                self.emit({"kind": "error", "text": self._elsewhere()})
+                return
+            await self.start(resume=sid)
+        elif kind == "copy" and data.get("id"):  # ターミナルなどの会話を写して，アプリの会話として続ける
+            await self.start(resume=data["id"], fork=True)
+
+    @staticmethod
+    def _elsewhere() -> str:
+        return ("この会話は別の所（ターミナルなど）で開かれています．同じ記録に 2 か所から書くと枝分かれするので，"
+                "そちらを終えて（/exit）からもう一度送ってください")
 
 
 _chats: dict[str, Chat] = {}

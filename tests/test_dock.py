@@ -117,3 +117,29 @@ def test_post_origin(server):
     assert call(base + "/api/chat", b'{"kind":"x"}', {"Content-Type": "text/plain"})[0] == 415  # フォームからの送信
     assert call(base + "/api/chat", b"[1]", js)[0] == 400
     assert fake.got == [{"kind": "new"}, {"kind": "new"}]
+
+
+def _info(sid, tag=None, first=""):
+    from claude_agent_sdk import SDKSessionInfo
+
+    return SDKSessionInfo(session_id=sid, summary="s", last_modified=1000, file_size=1, custom_title=None,
+                          first_prompt=first, git_branch=None, cwd="/x", tag=tag, created_at=None)
+
+
+def test_is_app_session():
+    assert session.is_app_session(_info("a", tag=session.APP_TAG))
+    assert session.is_app_session(_info("b", first="<app-context>開いているページ: 図</app-context>  こんにちは"))
+    assert session.is_app_session(_info("c"), {"c"})  # 前に覚えた最後の会話（印を付ける前に写したもの）
+    assert not session.is_app_session(_info("d", first="ターミナルで始めた会話"))
+
+
+def test_sessions_marks_app(tmp_path, monkeypatch):
+    import claude_agent_sdk
+
+    infos = [_info("app1", tag=session.APP_TAG), _info("term1", first="ターミナル"), _info("last")]
+    monkeypatch.setattr(claude_agent_sdk, "list_sessions", lambda directory, limit: infos)
+    saved = tmp_path / "s.json"
+    session.remember_session(saved, tmp_path, "last")
+    monkeypatch.setattr(session, "live_sessions", lambda: {"last"})  # 起動時に前の会話を開きにいかない
+    chat = session.Chat(DockConfig(cwd=tmp_path, saved=saved))
+    assert {x["id"]: x["app"] for x in chat.sessions()} == {"app1": True, "term1": False, "last": True}
