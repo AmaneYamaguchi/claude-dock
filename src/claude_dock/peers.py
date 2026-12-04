@@ -42,11 +42,11 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def register(name: str, url: str, cwd: str, icon: str = "", color: str = "") -> str:
-    """このアプリを一覧に載せ，合言葉を返す（同じ名前で動いているものがあれば上書きする）．"""
+def register(name: str, url: str, cwd: str, icon: str = "", color: str = "", token: str | None = None) -> str:
+    """このアプリを一覧に載せ，合言葉を返す（同じ名前で動いているものがあれば上書きする）．token を渡せばその合言葉で載り直す．"""
     APPS.mkdir(parents=True, exist_ok=True)
     os.chmod(APPS, 0o700)
-    token = secrets.token_urlsafe(24)
+    token = token or secrets.token_urlsafe(24)
     f = APPS / f"{slug(name)}.json"
     tmp = f.with_suffix(".tmp")
     tmp.write_text(json.dumps({"name": name, "url": url.rstrip("/"), "token": token, "pid": os.getpid(), "cwd": cwd,
@@ -55,6 +55,23 @@ def register(name: str, url: str, cwd: str, icon: str = "", color: str = "") -> 
     os.chmod(tmp, 0o600)
     tmp.replace(f)
     return token
+
+
+def entry(name: str) -> dict | None:
+    """一覧のその名前の登録（動いているかは問わない）．"""
+    try:
+        return json.loads((APPS / f"{slug(name)}.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def needs_reregister(name: str, token: str) -> bool:
+    """載り直すべきか：登録が無い，または別の合言葉の登録だがそのアプリはもう止まっている
+    （同じ名前のアプリをもう一つ起動して止めたときなど）．別の合言葉で動いているものがあれば取り合わない．"""
+    e = entry(name)
+    if e is None:
+        return True
+    return e.get("token") != token and not _alive(int(e.get("pid", 0)))
 
 
 def unregister(name: str, token: str) -> None:
