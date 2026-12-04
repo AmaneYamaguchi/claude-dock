@@ -59,7 +59,12 @@ CONFIG = DockConfig(cwd=REPO, ..., comments=True)  # 置き場は既定の <作�
 
 - 印の中の文字を選んで 💬，または「コメント」を押してから印の付いた所を押す
 - 「回収 n」で Claude の欄に「コメントを回収して」を送る．Claude は `python -m claude_dock.comments <ファイル> pending|reply|state` で読み書きする（手順は会話の説明に自動で入る）
-- 状態：未回収 → 確認待ち（Claude が応えた）→ 済み（人が押す）．人が返事を書くと未回収に戻る
+- Claude は「回収」でコメントを指示ごとに**タスク**に束ねる（`python -m claude_dock.comments <ファイル> task "<指示>" --refs id,id`）．
+  直したら `review <タスク> --note "<したこと>"`．確かめたいことは指示を「質問：」で始める
+- 状態：未対応 → 確認待ち（Claude が応えた・直した）→ 済み（人がチェック）．人が返事を書くと未対応に戻る．タスクを済みにすると束ねたコメントも済み
+- 「タスク n」でタスクシート（左の一覧）．`<claude-comments tasks="cards">`（または `both`）で束ねたコメントの所に札も浮かべる（図向け）
+- `data-comment-points` を付けた要素（図・PDF のページ）では，押した場所を指すコメント（ピン）になる．
+  エディタの本文などは，アプリが `compose({key, quote, start})` を呼ぶ
 - 外から招いた人にコメントだけ許すときは `handle_get(..., allow_comment=...)`
 
 ## アプリどうしの会話
