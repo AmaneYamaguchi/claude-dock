@@ -31,13 +31,17 @@ textarea { width: 100%; font: inherit; min-height: 5em; }
     <p>このページの文字を選ぶと，そばにコメントのアイコン（吹き出し）が出てコメントを付けられます．左下の「コメント」を押してから，この枠を押すと枠全体へのコメントになります．</p></section>
   <section data-comment-key="method"><h2>方法</h2>
     <p>コメントは .claude-dock/comments.jsonl に残り，右下の Claude の欄から「コメントを回収して」と頼むと Claude が読んで応えます．</p></section>
+  <section><h2>図</h2>
+    <div data-comment-key="figure1" data-comment-points data-comment-label="図 1" style="height:220px;border-radius:8px;
+      background:linear-gradient(135deg,#dbeafe,#fef3c7);display:flex;align-items:center;justify-content:center;color:#6b7280">
+      「コメント」を押してからこの図を押すと，押した場所を指すコメントになります</div></section>
   <section data-comment-key="draft"><h2>編集できる欄</h2>
     <textarea>この中の文字を選んでもコメントを付けられます（textarea の中には色は付きません）．</textarea></section>
 </main>
 <script type="module" src="/claude-dock/dock.js"></script>
 <script type="module" src="/claude-dock/comments.js"></script>
 <claude-dock overlay launcher></claude-dock>
-<claude-comments page="見本"></claude-comments>
+<claude-comments page="見本" tasks="both"></claude-comments>
 <script>document.querySelector("claude-dock").context = "見本のページ";</script>
 </body></html>
 """

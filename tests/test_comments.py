@@ -166,3 +166,46 @@ def test_guest_name(tmp_path):
         assert st == 200 and d["comment"]["by"] == {"name": "山田", "kind": "guest"}
     finally:
         srv.shutdown()
+
+
+def test_tasks(tmp_path):
+    s = cm.CommentStore(tmp_path / "c.jsonl")
+    a = s.apply("add", ME, page="図", key="fig1", text="ここの色を変えて", pos={"x": 0.25, "y": 0.5})
+    b = s.apply("add", ME, page="図", key="fig1", text="こっちも同じ色に", pos={"x": 0.7, "y": 0.1})
+    c = s.apply("add", OTHER, page="本文", key="sec1", text="言い回し", quote="ここ", start=3)
+    assert a["pos"] == {"x": 0.25, "y": 0.5} and a["type"] == "comment"
+    with pytest.raises(ValueError):
+        s.apply("add", ME, page="図", key="fig1", text="x", pos={"x": 2, "y": 0})
+    assert {x["id"] for x in s.pending()} == {a["id"], b["id"], c["id"]}
+    with pytest.raises(PermissionError):
+        s.apply("task", ME, text="人はタスクを作れない", refs=[a["id"]])
+    with pytest.raises(KeyError):
+        s.apply("task", cm.CLAUDE, text="ないコメント", refs=["nope"])
+    t1 = s.apply("task", cm.CLAUDE, text="図 1 の 2 か所の色をそろえる", refs=[a["id"], b["id"]])
+    assert t1["type"] == "task" and t1["page"] == "図" and t1["state"] == "open"
+    assert [x["id"] for x in s.pending()] == [c["id"]]  # 束ねたコメントは回収待ちから外れる
+    s.apply("state", cm.CLAUDE, id=t1["id"], state="review", note="色を #138a07 に")
+    s.apply("reply", ME, id=t1["id"], text="もう少し明るく")
+    got = s.pending()
+    assert t1["id"] in [x["id"] for x in got] and s.list()[3]["state"] == "open"  # 人の返事でタスクが回収待ちに戻る
+    s.apply("reply", cm.CLAUDE, id=t1["id"], text="明るくしました")
+    assert t1["id"] not in [x["id"] for x in s.pending()]
+    s.apply("state", ME, id=t1["id"], state="done")  # 人が済みに：束ねたコメントも済み
+    st = {x["id"]: x["state"] for x in s.list()}
+    assert st[a["id"]] == st[b["id"]] == "done"
+    s.apply("state", ME, id=t1["id"], state="open")  # 開き直すと束ねたコメントも開く
+    assert {x["id"]: x["state"] for x in s.list()}[a["id"]] == "open"
+    s.apply("edit", cm.CLAUDE, id=t1["id"], refs=[a["id"]])
+    assert [x["id"] for x in s.pending()] == [b["id"], c["id"]]  # 外したコメントは回収待ちに戻る
+
+
+def test_task_cli(tmp_path, capsys):
+    path = tmp_path / "c.jsonl"
+    s = cm.CommentStore(path)
+    a = s.apply("add", ME, page="p", key="k", text="直して")
+    cm.main([str(path), "task", "質問：どちらの案にしますか", "--refs", a["id"]])
+    tid = json.loads(capsys.readouterr().out)["id"]
+    cm.main([str(path), "review", tid, "--note", "案 A にした"])
+    capsys.readouterr()
+    t = next(x for x in s.list() if x["id"] == tid)
+    assert t["state"] == "review" and t["note"] == "案 A にした" and t["text"].startswith("質問：")

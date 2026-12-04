@@ -264,7 +264,7 @@ def handle_post(h: BaseHTTPRequestHandler, config: DockConfig, allow: Allow = _d
         by = CLAUDE if data.get("as") == "claude" and allow(h) else who(h)  # Claude として書けるのは会話の欄を使える接続元だけ
         if by.get("kind") == "guest" and data.get("name"):  # 外から招いた人は名乗った名前で（画面で一度聞く）
             by = {**by, "name": str(data["name"]).strip()[:40] or by.get("name")}
-        kw = {k: data.get(k) for k in ("id", "page", "key", "quote", "start", "text", "state", "note", "i")}
+        kw = {k: data.get(k) for k in ("id", "page", "key", "quote", "start", "pos", "text", "state", "note", "i", "refs")}
         try:
             c = get_store(config.comments_path).apply(str(data.get("op")), by, **kw)
         except KeyError:

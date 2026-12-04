@@ -1,17 +1,26 @@
-"""アプリの画面に付けるコメントと，Claude による回収（2026-12-03．tat app の定義・図のページのコメントを汎用にしたもの）．
+"""アプリの画面に付けるコメントと，Claude がそれを束ねたタスク（タスクシート）．
 
-1 件のコメント: {id, page, key, quote?, start?, text, by, t, replies: [{by, t, text}], state, note?}
-- page: どのページか（アプリが決める．"定義" など）．key: ページの中のどこか（画面の要素の data-comment-key）．
-  quote・start: その要素の文字の一部を選んで付けたときの，選んだ文字と位置（本文が直っても quote で探し直す）
-- state: open（未回収）→ review（Claude が応えた・直した．人の確認待ち）→ done（済み）．人が返事を書くと open に戻る
-- by: {name, kind}．kind は pc・phone・tablet・guest・claude など
+（2026-12-03．tat app の定義・図のページのコメントと「やること」の札を汎用にしたもの）
+
+コメント: {type: "comment", id, page, key, quote?, start?, pos?, text, by, t, replies: [{by, t, text}], state, note?}
+- page: どのページか（アプリが決める）．key: ページの中のどこか（画面の要素の data-comment-key）．
+  quote・start: その要素の文字の一部を選んで付けたときの，選んだ文字と位置（本文が直っても quote で探し直す）．
+  pos: {x, y} その要素の中の場所（左上を 0，右下を 1 とした割合．図や PDF のページを指すとき）
+タスク: {type: "task", id, page, text, refs: [コメントの id], state, note?, replies, by, t}
+- Claude がコメントを指示ごとに束ねたもの（コメント 1 つだけでもよい）．text は指示を一文で．
+  確かめたいことは text を「質問：」で始める．note は Claude がしたこと
+状態: open（未対応）→ review（Claude が応えた・直した．人の確認待ち）→ done（済み．人が押す）．
+- 人が返事を書くと open に戻る．タスクを済みにすると束ねたコメントも済みに，開き直すと束ねたコメントも開く
+- Claude の回収待ち（pending）: どのタスクにも束ねられていない未対応のコメントと，人の返事が最後の（済みでない）タスク
 
 保存は追記専用の JSONL（1 行が 1 回の操作）．同じファイルに別のプロセス（Claude が CLI から）が書いても，読むときに読み直す．
 ファイルの置き場の既定は <作業場所>/.claude-dock/comments.jsonl（.claude-dock/.gitignore を置いて Git に入れない）．
 
-Claude はコマンドで読み書きする（アプリの会話の説明に，そのまま打てる形で入れる）:
-    python -m claude_dock.comments <ファイル> pending          回収待ち（Claude がまだ応えていないもの）
-    python -m claude_dock.comments <ファイル> reply <id> <本文> 返事（state は review になる）
+Claude はコマンドで読み書きする（アプリの会話の説明に，そのまま打てる形で入れる．claude_note）:
+    python -m claude_dock.comments <ファイル> pending                    回収待ち
+    python -m claude_dock.comments <ファイル> task "<指示>" --refs id,id   コメントを束ねてタスクにする
+    python -m claude_dock.comments <ファイル> review <タスク> --note "<したこと>"   直したので確認待ちに
+    python -m claude_dock.comments <ファイル> reply <id> "<本文>"          返事（Claude の返事は確認待ちになる）
     python -m claude_dock.comments <ファイル> state <id> review|done|open [--note したこと]
 """
 
@@ -27,11 +36,22 @@ from pathlib import Path
 
 CLAUDE = {"name": "Claude", "kind": "claude"}
 STATES = ("open", "review", "done")
-OPS = ("add", "edit", "reply", "state", "delete")
+OPS = ("add", "task", "edit", "reply", "state", "delete")
 
 
 def default_path(cwd: Path) -> Path:
     return Path(cwd) / ".claude-dock" / "comments.jsonl"
+
+
+def _pos(v) -> dict | None:
+    """{x, y}（0〜1 の割合）．おかしければ None．"""
+    try:
+        x, y = float(v["x"]), float(v["y"])
+    except (TypeError, KeyError, ValueError):
+        return None
+    if not (0 <= x <= 1 and 0 <= y <= 1):
+        return None
+    return {"x": round(x, 5), "y": round(y, 5)}
 
 
 class CommentStore:
@@ -66,18 +86,28 @@ class CommentStore:
             return str(self._mtime or 0)
 
     def list(self, page: str | None = None, done: bool = True) -> list[dict]:
+        """コメントとタスク（作った順）．"""
         with self._lock:
             self._load()
             out = [c for c in self.items.values() if (page is None or c["page"] == page) and (done or c["state"] != "done")]
         return sorted(out, key=lambda c: c["t"])
 
     def pending(self, page: str | None = None) -> list[dict]:
-        """Claude の回収待ち: 未回収（open）で，最後の書き込みが Claude でないもの．"""
-        return [c for c in self.list(page, done=False) if c["state"] == "open" and _last_by(c).get("kind") != "claude"]
+        """Claude の回収待ち: どのタスクにも束ねられていない未対応のコメントと，人の返事が最後の（済みでない）タスク．"""
+        items = self.list(page, done=False)
+        bundled = {r for c in self.list(page) if c["type"] == "task" and c["state"] != "done" for r in c.get("refs", [])}
+        out = []
+        for c in items:
+            if c["type"] == "comment":
+                if c["state"] == "open" and c["id"] not in bundled and _last_by(c).get("kind") != "claude":
+                    out.append(c)
+            elif c["replies"] and _last_by(c).get("kind") != "claude":
+                out.append(c)
+        return out
 
     # ---- 書く ----
     def apply(self, op: str, by: dict, **kw) -> dict | None:
-        """操作を一つ書き足して，変わったコメントを返す（消したら None）．"""
+        """操作を一つ書き足して，変わったコメント・タスクを返す（消したら None）．"""
         if op not in OPS:
             raise ValueError(f"知らない操作 {op}")
         ev = {"op": op, "at": time.time(), "by": {"name": str(by.get("name") or "?"), "kind": str(by.get("kind") or "other")}}
@@ -88,14 +118,26 @@ class CommentStore:
             ev |= {"id": uuid.uuid4().hex[:12], "page": str(kw.get("page") or ""), "key": str(kw["key"]), "text": text}
             if kw.get("quote"):
                 ev |= {"quote": str(kw["quote"]), "start": int(kw.get("start") or 0)}
+            if kw.get("pos") is not None:
+                if _pos(kw["pos"]) is None:
+                    raise ValueError("場所（pos）は 0〜1 の x・y です")
+                ev["pos"] = _pos(kw["pos"])
+        elif op == "task":
+            text = (kw.get("text") or "").strip()
+            refs = [str(r) for r in (kw.get("refs") or [])]
+            if not text:
+                raise ValueError("タスクには指示（text）が要ります")
+            ev |= {"id": uuid.uuid4().hex[:12], "page": str(kw.get("page") or ""), "text": text, "refs": refs}
         else:
             ev["id"] = str(kw.get("id") or "")
             if op in ("edit", "reply"):
                 ev["text"] = (kw.get("text") or "").strip()
-                if not ev["text"]:
+                if not ev["text"] and not (op == "edit" and kw.get("refs") is not None):
                     raise ValueError("本文が空です")
             if op == "edit" and kw.get("i") is not None:
                 ev["i"] = int(kw["i"])  # 返事を直すとき（何番目の返事か）
+            if op == "edit" and kw.get("refs") is not None:
+                ev["refs"] = [str(r) for r in kw["refs"]]  # タスクに束ねるコメントを直す
             if op == "state":
                 if kw.get("state") not in STATES:
                     raise ValueError(f"知らない状態 {kw.get('state')}")
@@ -104,7 +146,15 @@ class CommentStore:
                     ev["note"] = str(kw["note"])
         with self._lock:
             self._load()
-            if op != "add":
+            if op == "task":
+                if ev["by"]["kind"] != "claude":
+                    raise PermissionError("タスクを作るのは Claude です")
+                missing = [r for r in ev["refs"] if r not in self.items or self.items[r]["type"] != "comment"]
+                if missing:
+                    raise KeyError(",".join(missing))
+                if ev["refs"]:
+                    ev["page"] = ev["page"] or self.items[ev["refs"][0]]["page"]
+            elif op != "add":
                 c = self.items.get(ev["id"])
                 if c is None:
                     raise KeyError(ev["id"])
@@ -155,8 +205,14 @@ def _author(c: dict, i: int | None) -> str:
 def _apply(items: dict[str, dict], ev: dict) -> None:
     op, cid = ev["op"], ev["id"]
     if op == "add":
-        items[cid] = {"id": cid, "page": ev.get("page", ""), "key": ev["key"], "text": ev["text"], "by": ev["by"], "t": ev["at"],
-                      "replies": [], "state": "open", **({"quote": ev["quote"], "start": ev.get("start", 0)} if ev.get("quote") else {})}
+        items[cid] = {"type": "comment", "id": cid, "page": ev.get("page", ""), "key": ev["key"], "text": ev["text"], "by": ev["by"],
+                      "t": ev["at"], "replies": [], "state": "open",
+                      **({"quote": ev["quote"], "start": ev.get("start", 0)} if ev.get("quote") else {}),
+                      **({"pos": ev["pos"]} if ev.get("pos") else {})}
+        return
+    if op == "task":
+        items[cid] = {"type": "task", "id": cid, "page": ev.get("page", ""), "text": ev["text"], "refs": list(ev.get("refs", [])),
+                      "by": ev["by"], "t": ev["at"], "replies": [], "state": "open"}
         return
     c = items.get(cid)
     if c is None:
@@ -166,16 +222,22 @@ def _apply(items: dict[str, dict], ev: dict) -> None:
     elif op == "edit":
         if ev.get("i") is not None:
             c["replies"][ev["i"]]["text"] = ev["text"]
-        else:
+        elif ev.get("text"):
             c["text"] = ev["text"]
+        if ev.get("refs") is not None and c["type"] == "task":
+            c["refs"] = list(ev["refs"])
     elif op == "reply":
         c["replies"].append({"by": ev["by"], "t": ev["at"], "text": ev["text"]})
-        # Claude が応えたら確認待ち，人が書き足したら未回収に戻す
+        # Claude が応えたら確認待ち，人が書き足したら未対応に戻す
         c["state"] = "review" if ev["by"].get("kind") == "claude" else "open"
     elif op == "state":
         c["state"] = ev["state"]
         if ev.get("note"):
             c["note"] = ev["note"]
+        if c["type"] == "task" and ev["state"] in ("done", "open"):  # タスクを済み・開き直し：束ねたコメントもそろえる
+            for r in c.get("refs", []):
+                if r in items:
+                    items[r]["state"] = ev["state"]
 
 
 _stores: dict[str, CommentStore] = {}
@@ -194,25 +256,35 @@ def claude_note(path: Path) -> str:
     """アプリの会話に添える，コメントの回収の手順（そのまま打てるコマンドつき）．"""
     cmd = f"{sys.executable} -m claude_dock.comments {path}"
     return f"""
-## 画面のコメント
-利用者はアプリの画面の要素や文字にコメントを付けられる（page＝ページ，key＝ページの中の場所，quote＝選んだ文字）．
-「コメントを回収して（ページ: …）」と言われたら（画面のコメントの回収のボタンで送られる）:
-1. `{cmd} pending` で回収待ちを読む（Claude がまだ応えていないもの．返事の流れ replies も入っている）
-2. 一件ずつ，直せるものは直し（ファイルや設定を変える），`{cmd} reply <id> "<したこと・答え>"` で返事を書く（状態は確認待ち review になる）
-   直さず質問で返すときも reply でよい．利用者が返事を書くと回収待ちに戻る
-3. 済みにするのは利用者（画面のボタン）．Claude は done にしない
-4. 終わったら，何件に応えたかと，画面を読み込み直す必要があるかを短く伝える
+## 画面のコメントとタスクシート
+利用者はアプリの画面にコメントを付けられる（page＝ページ，key＝ページの中の場所，quote＝選んだ文字，pos＝要素の中の場所の割合）．
+Claude はコメントを指示ごとに「タスク」に束ね，タスクシート（またはコメントの場所の札）で利用者とやりとりする．
+「コメントを回収して（ページ: …）」と言われたら（画面の回収のボタンで送られる）:
+1. `{cmd} pending` で回収待ちを読む（type comment＝まだ束ねていないコメント，type task＝利用者が返事を書いたタスク）
+2. まだ束ねていないコメントを，指示ごとにタスクにする：`{cmd} task "<指示を一文で>" --refs <コメントの id>,<id>`
+   （コメント 1 つだけのタスクでもよい．同じ指示のコメントは一つのタスクに）．確かめたいことは指示を「質問：」で始める
+3. 直せるものは直し（ファイルや設定を変える），`{cmd} review <タスクの id> --note "<したこと>"` で確認待ちにする．
+   利用者の返事に答えるときは `{cmd} reply <タスクの id> "<答え>"`（確認待ちになる）
+4. 済みにするのは利用者（画面のチェック）．Claude は done にしない
+5. 終わったら，いくつのタスクにしたか・直したか・質問したかを短く伝える（画面を読み込み直す必要があればそれも）
 """
 
 
 def main(argv: list[str] | None = None) -> None:
-    ap = argparse.ArgumentParser(prog="python -m claude_dock.comments", description="画面のコメントを読み書きする（Claude 用）")
+    ap = argparse.ArgumentParser(prog="python -m claude_dock.comments", description="画面のコメントとタスクを読み書きする（Claude 用）")
     ap.add_argument("file", type=Path)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("pending", help="回収待ち")
     p.add_argument("--page")
     p = sub.add_parser("list", help="全部（済みを含む）")
     p.add_argument("--page")
+    p = sub.add_parser("task", help="コメントを束ねてタスクにする")
+    p.add_argument("text")
+    p.add_argument("--refs", default="", help="束ねるコメントの id（カンマ区切り）")
+    p.add_argument("--page")
+    p = sub.add_parser("review", help="直したので確認待ちにする")
+    p.add_argument("id")
+    p.add_argument("--note", required=True)
     p = sub.add_parser("reply", help="Claude として返事を書く")
     p.add_argument("id")
     p.add_argument("text")
@@ -224,6 +296,10 @@ def main(argv: list[str] | None = None) -> None:
     store = CommentStore(a.file)
     if a.cmd in ("pending", "list"):
         out = store.pending(a.page) if a.cmd == "pending" else store.list(a.page)
+    elif a.cmd == "task":
+        out = store.apply("task", CLAUDE, text=a.text, refs=[r for r in a.refs.split(",") if r.strip()], page=a.page)
+    elif a.cmd == "review":
+        out = store.apply("state", CLAUDE, id=a.id, state="review", note=a.note)
     elif a.cmd == "reply":
         out = store.apply("reply", CLAUDE, id=a.id, text=a.text)
     else:
