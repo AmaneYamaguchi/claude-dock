@@ -683,10 +683,12 @@ class ClaudeDock extends HTMLElement {
   #sendInput() {
     const ta = this.$.text, t = ta.value.trim();
     if (!t || this.readonly) return;
-    // 文中のメンション：ほかのアプリにはそれぞれ全文を送る．この欄のアプリ宛てか，ほかのアプリ宛てが無ければ，この欄の Claude に送る
+    // メンション：ほかのアプリにはそれぞれ全文を送る．この欄の Claude には，
+    // 文の先頭が @ なら（宛先をはっきり決めた発言）この欄のアプリ宛てのときだけ，文の途中の @ だけなら（例として触れた）いつも送る
     const to = this.#mentions(t), others = [...to].filter((a) => a !== this.self);
+    const addressed = others.length && this.#mentions(t.match(/^\s*(@[^\s@]+)/)?.[1] || "").size > 0;
     for (const app of others) this.#post({ kind: "mention", app, text: t, page: this.#page() });
-    if (!others.length || to.has(this.self)) this.#post({ kind: "prompt", text: t, page: this.#page() });
+    if (!others.length || to.has(this.self) || !addressed) this.#post({ kind: "prompt", text: t, page: this.#page() });
     this.$.mention.hidden = true;
     const hist = (this.#store("chatHist") || []).filter((x) => x !== t);
     hist.push(t);
