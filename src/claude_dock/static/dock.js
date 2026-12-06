@@ -683,12 +683,12 @@ class ClaudeDock extends HTMLElement {
   #sendInput() {
     const ta = this.$.text, t = ta.value.trim();
     if (!t || this.readonly) return;
-    // メンション：ほかのアプリにはそれぞれ全文を送る．この欄の Claude には，
-    // 文の先頭が @ なら（宛先をはっきり決めた発言）この欄のアプリ宛てのときだけ，文の途中の @ だけなら（例として触れた）いつも送る
+    // メンション：文の先頭が @（宛先をはっきり決めた発言）なら，ほかのアプリにはそれぞれ全文を直接送る（この欄のアプリ宛てを含めばこの欄にも）．
+    // 文の途中の @ だけなら，この欄の Claude への発言（相手に触れただけ）としてこの欄にだけ送る．相手に伝える必要があればこの欄の Claude が話しかける
     const to = this.#mentions(t), others = [...to].filter((a) => a !== this.self);
     const addressed = others.length && this.#mentions(t.match(/^\s*(@[^\s@]+)/)?.[1] || "").size > 0;
-    for (const app of others) this.#post({ kind: "mention", app, text: t, page: this.#page() });
-    if (!others.length || to.has(this.self) || !addressed) this.#post({ kind: "prompt", text: t, page: this.#page() });
+    if (addressed) for (const app of others) this.#post({ kind: "mention", app, text: t, page: this.#page() });
+    if (!addressed || to.has(this.self)) this.#post({ kind: "prompt", text: t, page: this.#page() });
     this.$.mention.hidden = true;
     const hist = (this.#store("chatHist") || []).filter((x) => x !== t);
     hist.push(t);
