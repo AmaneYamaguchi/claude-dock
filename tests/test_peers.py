@@ -234,3 +234,29 @@ def test_history_ask_result(tmp_path):
                                         "content": [{"type": "text", "text": "「テーマ分析」の答え：\n直しました"}]}]))
     assert r[-1] == {"kind": "peer_back", "from": "テーマ分析", "id": "", "text": "直しました"}
     assert c._history_items(Msg("user", [{"type": "tool_result", "tool_use_id": "other", "content": "x"}]))[-1]["kind"] == "tool_results"
+
+
+def test_reregister(tmp_path, monkeypatch):
+    import time
+
+    a = _chat(tmp_path, "論文")
+    a.register_peer(8800)
+    tok = a.peer_token
+    assert peers.apps()["論文"]["token"] == tok
+    # 同じ名前のもう一つが上書きして止まった（pid が無い）
+    (tmp_path / "apps" / "論文.json").write_text(json.dumps({"name": "論文", "url": "http://127.0.0.1:8801", "token": "x", "pid": 2**22 + 9, "cwd": "/"}))
+    assert "論文" not in peers.apps()
+    a._peer_checked = time.monotonic() - 10
+    a.register_peer(8800)
+    e = peers.apps()["論文"]
+    assert e["token"] == tok and e["url"] == "http://127.0.0.1:8800"  # 同じ合言葉で載り直した
+    # 動いている別のものが持っているときは取り合わない
+    (tmp_path / "apps" / "論文.json").write_text(json.dumps({"name": "論文", "url": "http://127.0.0.1:8802", "token": "y", "pid": os.getpid(), "cwd": "/"}))
+    a._peer_checked = time.monotonic() - 10
+    a.register_peer(8800)
+    assert peers.apps()["論文"]["token"] == "y"
+    # 消えていたら載り直す
+    (tmp_path / "apps" / "論文.json").unlink()
+    a._peer_checked = time.monotonic() - 10
+    a.register_peer(8800)
+    assert peers.apps()["論文"]["token"] == tok

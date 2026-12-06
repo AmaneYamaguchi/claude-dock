@@ -214,16 +214,27 @@ class Chat:
 
     # ---- アプリどうしの会話（スレッドから） ----
     def register_peer(self, port: int) -> None:
-        """このアプリを一覧に載せる（一度だけ．名前が無ければ何もしない）．"""
-        if not self.config.peer_name or self.peer_token:
+        """このアプリを一覧に載せる（名前が無ければ何もしない）．載せた後も，画面から呼ばれるたびに（5 秒に一度まで）
+        登録が消えていたり，止まった別のものに上書きされていたりしないかを確かめ，そうなら同じ合言葉で載り直す．"""
+        if not self.config.peer_name:
             return
         import atexit
+        import time
 
         from claude_dock import peers
 
+        if self.peer_token:
+            if time.monotonic() - getattr(self, "_peer_checked", 0) < 5:
+                return
+            self._peer_checked = time.monotonic()
+            if peers.needs_reregister(self.config.peer_name, self.peer_token):
+                peers.register(self.config.peer_name, self.peer_url, self.cwd, self.config.peer_icon, self.config.peer_color,
+                               token=self.peer_token)
+            return
         self.peer_url = f"http://127.0.0.1:{port}"
         self.peer_token = peers.register(self.config.peer_name, self.peer_url, self.cwd,
                                          self.config.peer_icon, self.config.peer_color)
+        self._peer_checked = time.monotonic()
         atexit.register(peers.unregister, self.config.peer_name, self.peer_token)
 
     def peer_apps(self) -> list[dict]:
