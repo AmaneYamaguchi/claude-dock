@@ -209,3 +209,23 @@ def test_task_cli(tmp_path, capsys):
     capsys.readouterr()
     t = next(x for x in s.list() if x["id"] == tid)
     assert t["state"] == "review" and t["note"] == "案 A にした" and t["text"].startswith("質問：")
+
+
+def test_anchor(tmp_path):
+    s = cm.CommentStore(tmp_path / "c.jsonl")
+    a = {"kind": "pen", "page": 2, "pts": [[0.1, 0.2], [0.3, 0.4]], "color": "#f24822"}
+    c = s.apply("add", ME, page="p:main.pdf", key="p2", text="ここ", anchor=a, pos={"x": 0.1, "y": 0.2})
+    assert c["anchor"] == a and c["pos"] == {"x": 0.1, "y": 0.2}  # anchor（アプリ用）と pos（部品が描く点）は両方持てる
+    assert cm.CommentStore(tmp_path / "c.jsonl").list()[0]["anchor"] == a  # 読み直しても残る
+    assert "anchor" not in s.apply("add", ME, page="p", key="k", text="なし")
+    with pytest.raises(TypeError):
+        s.apply("add", ME, page="p", key="k", text="x", anchor=[1, 2])
+    with pytest.raises(ValueError):
+        s.apply("add", ME, page="p", key="k", text="x", anchor={"pts": "x" * (cm.ANCHOR_MAX + 1)})
+    moved = {**a, "pts": [[0.2, 0.3], [0.4, 0.5]]}
+    c2 = s.apply("anchor", ME, id=c["id"], anchor=moved, pos={"x": 0.2, "y": 0.3})  # 動かす
+    assert c2["anchor"] == moved and c2["pos"] == {"x": 0.2, "y": 0.3}
+    with pytest.raises(PermissionError):
+        s.apply("anchor", OTHER, id=c["id"], anchor=a)  # 動かせるのは書いた人（と Claude）だけ
+    t = cm.CommentStore(tmp_path / "d.jsonl")
+    assert t.import_items(s.list()) == 2 and t.list()[0]["anchor"] == moved

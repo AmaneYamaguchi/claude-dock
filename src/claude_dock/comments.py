@@ -2,10 +2,12 @@
 
 （2026-12-03．tat app の定義・図のページのコメントと「やること」の札を汎用にしたもの）
 
-コメント: {type: "comment", id, page, key, quote?, start?, pos?, text, by, t, replies: [{by, t, text}], state, note?}
+コメント: {type: "comment", id, page, key, quote?, start?, pos?, anchor?, text, by, t, replies: [{by, t, text}], state, note?}
 - page: どのページか（アプリが決める）．key: ページの中のどこか（画面の要素の data-comment-key）．
   quote・start: その要素の文字の一部を選んで付けたときの，選んだ文字と位置（本文が直っても quote で探し直す）．
-  pos: {x, y} その要素の中の場所（左上を 0，右下を 1 とした割合．図や PDF のページを指すとき）
+  pos: {x, y} その要素の中の場所（左上を 0，右下を 1 とした割合．図や PDF のページを指すとき．部品がピンで描く）．
+  anchor: アプリが決めて解釈する詳しい場所（JSON のオブジェクト．PDF のページ・手書きの線など．ANCHOR_MAX バイトまで）．
+  動かしたら op "anchor" で直す（pos も一緒に直せる）
 タスク: {type: "task", id, page, text, refs: [コメントの id], state, note?, replies, by, t}
 - Claude がコメントを指示ごとに束ねたもの（コメント 1 つだけでもよい）．text は指示を一文で．
   確かめたいことは text を「質問：」で始める．note は Claude がしたこと
@@ -36,7 +38,8 @@ from pathlib import Path
 
 CLAUDE = {"name": "Claude", "kind": "claude"}
 STATES = ("open", "review", "done")
-OPS = ("add", "task", "edit", "reply", "state", "delete")
+OPS = ("add", "task", "edit", "reply", "state", "delete", "anchor")
+ANCHOR_MAX = 64 * 1024
 
 
 def default_path(cwd: Path) -> Path:
@@ -52,6 +55,16 @@ def _pos(v) -> dict | None:
     if not (0 <= x <= 1 and 0 <= y <= 1):
         return None
     return {"x": round(x, 5), "y": round(y, 5)}
+
+
+def _anchor(a) -> dict | None:
+    if a in (None, ""):
+        return None
+    if not isinstance(a, dict):
+        raise TypeError("anchor は JSON のオブジェクトにしてください")
+    if len(json.dumps(a, ensure_ascii=False)) > ANCHOR_MAX:
+        raise ValueError("anchor が大きすぎます")
+    return a
 
 
 class CommentStore:
@@ -122,6 +135,8 @@ class CommentStore:
                 if _pos(kw["pos"]) is None:
                     raise ValueError("場所（pos）は 0〜1 の x・y です")
                 ev["pos"] = _pos(kw["pos"])
+            if (a := _anchor(kw.get("anchor"))) is not None:
+                ev["anchor"] = a
         elif op == "task":
             text = (kw.get("text") or "").strip()
             refs = [str(r) for r in (kw.get("refs") or [])]
@@ -138,6 +153,14 @@ class CommentStore:
                 ev["i"] = int(kw["i"])  # 返事を直すとき（何番目の返事か）
             if op == "edit" and kw.get("refs") is not None:
                 ev["refs"] = [str(r) for r in kw["refs"]]  # タスクに束ねるコメントを直す
+            if op == "anchor":  # 場所を直す（PDF の上の書き込みを動かしたときなど）
+                ev["anchor"] = _anchor(kw.get("anchor"))
+                if ev["anchor"] is None:
+                    raise ValueError("anchor が要ります")
+                if kw.get("pos") is not None:
+                    if _pos(kw["pos"]) is None:
+                        raise ValueError("場所（pos）は 0〜1 の x・y です")
+                    ev["pos"] = _pos(kw["pos"])
             if op == "state":
                 if kw.get("state") not in STATES:
                     raise ValueError(f"知らない状態 {kw.get('state')}")
@@ -158,7 +181,7 @@ class CommentStore:
                 c = self.items.get(ev["id"])
                 if c is None:
                     raise KeyError(ev["id"])
-                if op in ("edit", "delete") and by.get("kind") != "claude" and _author(c, ev.get("i")) != ev["by"]["name"]:
+                if op in ("edit", "delete", "anchor") and by.get("kind") != "claude" and _author(c, ev.get("i")) != ev["by"]["name"]:
                     raise PermissionError("自分の書いたものだけ直せます")
             self._write(ev)
             self._mtime = None  # 読み直す（その間にほかのプロセスが書いた分も入る）
@@ -175,7 +198,8 @@ class CommentStore:
                     continue
                 t = float(c.get("t") or time.time())
                 self._write({"op": "add", "at": t, "by": c["by"], "id": c["id"], "page": c.get("page", ""), "key": c["key"],
-                             "text": c["text"], **({"quote": c["quote"], "start": int(c.get("start") or 0)} if c.get("quote") else {})})
+                             "text": c["text"], **({"quote": c["quote"], "start": int(c.get("start") or 0)} if c.get("quote") else {}),
+                             **({"pos": c["pos"]} if c.get("pos") else {}), **({"anchor": c["anchor"]} if c.get("anchor") else {})})
                 for r in c.get("replies", []):
                     self._write({"op": "reply", "at": float(r.get("t") or t), "by": r["by"], "id": c["id"], "text": r["text"]})
                 if c.get("state", "open") != "open" or c.get("replies"):
@@ -208,7 +232,8 @@ def _apply(items: dict[str, dict], ev: dict) -> None:
         items[cid] = {"type": "comment", "id": cid, "page": ev.get("page", ""), "key": ev["key"], "text": ev["text"], "by": ev["by"],
                       "t": ev["at"], "replies": [], "state": "open",
                       **({"quote": ev["quote"], "start": ev.get("start", 0)} if ev.get("quote") else {}),
-                      **({"pos": ev["pos"]} if ev.get("pos") else {})}
+                      **({"pos": ev["pos"]} if ev.get("pos") else {}),
+                      **({"anchor": ev["anchor"]} if ev.get("anchor") else {})}
         return
     if op == "task":
         items[cid] = {"type": "task", "id": cid, "page": ev.get("page", ""), "text": ev["text"], "refs": list(ev.get("refs", [])),
@@ -226,6 +251,10 @@ def _apply(items: dict[str, dict], ev: dict) -> None:
             c["text"] = ev["text"]
         if ev.get("refs") is not None and c["type"] == "task":
             c["refs"] = list(ev["refs"])
+    elif op == "anchor":
+        c["anchor"] = ev["anchor"]
+        if ev.get("pos"):
+            c["pos"] = ev["pos"]
     elif op == "reply":
         c["replies"].append({"by": ev["by"], "t": ev["at"], "text": ev["text"]})
         # Claude が応えたら確認待ち，人が書き足したら未対応に戻す
