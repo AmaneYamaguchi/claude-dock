@@ -42,7 +42,7 @@ class Handler(BaseHTTPRequestHandler):
 </script>
 ```
 
-属性・メソッドの一覧は `dock.js` の頭にある．
+属性・メソッドの一覧は `dock.js` の頭にある．欄の幅は左の縁をドラッグで変えられる（storage-key ごとに覚える．ダブルクリックで元に戻す）．
 
 ## 画面へのコメント
 
