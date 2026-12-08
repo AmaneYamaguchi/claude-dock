@@ -24,6 +24,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from claude_dock.proc import alive
 from claude_dock.session import CACHE
 
 APPS = CACHE / "apps"
@@ -38,11 +39,7 @@ def slug(name: str) -> str:
 
 
 def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except (OSError, ValueError):
-        return False
-    return True
+    return alive(pid)
 
 
 # ---- claude-dock の版（更新の知らせ．2026-12-09） ----

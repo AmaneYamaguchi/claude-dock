@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -21,7 +22,8 @@ def apps_dir(tmp_path, monkeypatch):
 def test_registry(tmp_path):
     tok = peers.register("論文", "http://127.0.0.1:8800/", "/x")
     f = tmp_path / "apps" / "論文.json"
-    assert oct(f.stat().st_mode & 0o777) == "0o600" and oct((tmp_path / "apps").stat().st_mode & 0o777) == "0o700"
+    if sys.platform != "win32":  # Windows の chmod は読み取り専用かどうかしか変えない（本人だけ読めるのはユーザーフォルダの ACL による）
+        assert oct(f.stat().st_mode & 0o777) == "0o600" and oct((tmp_path / "apps").stat().st_mode & 0o777) == "0o700"
     a = peers.apps()["論文"]
     assert a["url"] == "http://127.0.0.1:8800" and a["token"] == tok and a["pid"] == os.getpid()
     (tmp_path / "apps" / "dead.json").write_text(json.dumps({"name": "dead", "url": "u", "token": "t", "pid": 2**22 + 7, "cwd": "/"}))

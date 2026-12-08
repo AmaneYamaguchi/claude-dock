@@ -24,6 +24,8 @@ import threading
 import time
 from pathlib import Path
 
+from claude_dock.proc import alive
+
 # 確かめずに使ってよい道具の既定: 読むことと，git の状態だけ．ほかは画面で確かめる
 READ_ONLY_TOOLS = (
     "Read", "Glob", "Grep",
@@ -133,7 +135,8 @@ def live_sessions() -> set[str]:
     for f in (Path.home() / ".claude" / "sessions").glob("*.json"):
         try:
             d = json.loads(f.read_text())
-            os.kill(int(d["pid"]), 0)
+            if not alive(int(d["pid"])):
+                continue
         except (OSError, ValueError, KeyError, TypeError):
             continue
         if d.get("sessionId"):
