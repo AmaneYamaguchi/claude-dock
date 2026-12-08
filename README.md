@@ -84,6 +84,11 @@ register(CONFIG, port)  # サーバーを起動したときに一覧に載せる
   返事はアプリ名と色の付いた吹き出しで出る．相手の欄にも「〜の欄から（利用者）」として出る
 - ほかのアプリからの返事・結果の「経過」で，相手の Claude がその件でしたこと（発言と使った道具）を相手から取り寄せて見られる
 - @ で話しかけたやりとりは，このアプリの Claude の会話には入らない（アプリを起動し直すと欄から消える．相手の会話には残る）
+- ほかの PC（Tailscale）のアプリにも頼める．`~/.config/claude-dock/remotes.json` に
+  `{"remotes": ["http://<ほかの PC の Tailscale の名前>:<そこで動いているどれか一つのアプリのポート>"]}`
+  （または環境変数 `CLAUDE_DOCK_REMOTES` にカンマ区切り）を書くと，その PC のアプリが「名前@ホスト」として一覧に出る．
+  一覧（`GET /claude-dock/api/peer-apps`）と頼みは，この PC か同じ Tailscale の利用者の端末（`tailscale whois`）からだけ受ける．
+  結果は頼みに添えた返し先へ返すので，片方の PC に書くだけで往復できる．相手のアプリは Tailscale から届くアドレスで待ち受けていること
 - 見本：`examples/demo.py --peer 見本A --cwd <場所> --port 8791` と `--peer 見本B ... --port 8792` を立て，見本A に「見本B に〜と頼んで」
 
 ## 運用：各リポジトリに submodule として入れる

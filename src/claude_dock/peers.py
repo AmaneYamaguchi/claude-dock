@@ -9,6 +9,11 @@
   終えたら，その回の最後の返事を頼んだ側の POST /claude-dock/api/peer-result に返す
 - 往復の段数（depth）は MAX_DEPTH まで（A→B→A→… の繰り返しを止める）
 - 道はこの PC（ループバック）からだけ，合言葉が合うときだけ受ける（Cloudflare などで外に出していても，合言葉は外に出ない）
+- ほかの PC（2026-12-09）：~/.config/claude-dock/remotes.json の {"remotes": ["http://<Tailscale の名前>:<ポート>", ...]}
+  （または環境変数 CLAUDE_DOCK_REMOTES にカンマ区切り）に，ほかの PC で動いているどれか一つのアプリの URL を書くと，
+  そのアプリに GET /claude-dock/api/peer-apps でその PC の一覧を聞き，「名前@ホスト」として一覧に混ぜる．
+  受ける側は，この PC か，同じ Tailscale の利用者の端末（tailscale whois で確かめる）からだけ一覧と頼みを受ける．
+  頼みには自分のポートと合言葉を添え，相手はそこへ結果を返す（相手の PC に remotes.json が無くても返せる）
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlparse
 
 from claude_dock.session import CACHE
 
@@ -31,6 +37,10 @@ WAIT = 600  # 頼んだ側が待つ秒数
 MAX_DEPTH = 2  # 頼まれた側がさらに頼める段数
 TAG_IN = "peer-request"
 TAG_BACK = "peer-result"
+REMOTES = Path.home() / ".config" / "claude-dock" / "remotes.json"
+REMOTE_TTL = 15  # ほかの PC の一覧を聞き直すまでの秒数
+_remote = {"t": -1e9, "apps": {}}
+_remote_lock = threading.Lock()
 
 
 def slug(name: str) -> str:
@@ -97,7 +107,7 @@ def newer_dock(me: str | None) -> dict | None:
     if not mine:
         return None
     best = None
-    for a in apps().values():
+    for a in local_apps().values():
         d = a.get("dock")
         newer = a.get("name") != me and d and d.get("time", 0) > mine["time"] and d.get("rev") != mine["rev"]
         if newer and (not best or d["time"] > best["time"]):
@@ -149,8 +159,8 @@ def unregister(name: str, token: str) -> None:
         pass
 
 
-def apps() -> dict[str, dict]:
-    """いま動いているアプリ（名前 → {name, url, token, pid, cwd, started}）．"""
+def local_apps() -> dict[str, dict]:
+    """この PC で動いているアプリ（名前 → {name, url, token, pid, cwd, started}）．"""
     out = {}
     for f in APPS.glob("*.json") if APPS.exists() else []:
         try:
@@ -160,6 +170,58 @@ def apps() -> dict[str, dict]:
         if _alive(int(d.get("pid", 0))):
             out[d["name"]] = d
     return out
+
+
+def remote_urls() -> list[str]:
+    """ほかの PC の入口（そこで動いているどれか一つのアプリの URL）．"""
+    env = os.environ.get("CLAUDE_DOCK_REMOTES")
+    if env is not None:
+        return [u.strip().rstrip("/") for u in env.split(",") if u.strip()]
+    try:
+        d = json.loads(REMOTES.read_text())
+    except (OSError, ValueError):
+        return []
+    return [str(u).rstrip("/") for u in d.get("remotes", []) if u]
+
+
+def _fetch_remote() -> dict[str, dict]:
+    out, done = {}, set()
+    for u in remote_urls():
+        p = urlparse(u)
+        host = p.hostname or ""
+        if not host or host in done:  # 同じ PC の入口が複数あれば，最初に届いたもの
+            continue
+        try:
+            req = urllib.request.Request(u + "/claude-dock/api/peer-apps")
+            with urllib.request.urlopen(req, timeout=2) as r:
+                got = json.loads(r.read() or b"{}")
+        except (OSError, ValueError):
+            continue
+        done.add(host)
+        label = host.split(".")[0] if not host.replace(".", "").isdigit() and ":" not in host else (got.get("host") or host)
+        h = f"[{host}]" if ":" in host else host
+        for a in got.get("apps", []):
+            port = urlparse(str(a.get("url", ""))).port
+            if not port or not a.get("name") or not a.get("token"):
+                continue
+            name = f"{a['name']}@{label}"
+            out[name] = {**a, "name": name, "url": f"{p.scheme or 'http'}://{h}:{port}", "remote": label, "pid": 0}
+    return out
+
+
+def remote_apps() -> dict[str, dict]:
+    """ほかの PC で動いているアプリ（名前は「名前@ホスト」．REMOTE_TTL 秒ごとに聞き直す）．"""
+    if not remote_urls():
+        return {}
+    with _remote_lock:
+        if time.monotonic() - _remote["t"] >= REMOTE_TTL:
+            _remote["apps"], _remote["t"] = _fetch_remote(), time.monotonic()
+        return dict(_remote["apps"])
+
+
+def apps() -> dict[str, dict]:
+    """頼める相手：この PC のアプリと，ほかの PC のアプリ（名前@ホスト）．"""
+    return {**remote_apps(), **local_apps()}
 
 
 def post(app: dict, path: str, body: dict, timeout: float = 10) -> dict:
@@ -199,7 +261,7 @@ def note(name: str) -> str:
     """アプリの会話に添える，アプリどうしの会話の説明．"""
     return f"""
 ## ほかのアプリの Claude との会話
-このアプリは「{name}」．同じ PC で動いているほかのアプリ（それぞれの Claude が自分のリポジトリと決まりを持つ）に頼みごとができる．
+このアプリは「{name}」．同じ PC やほかの PC（Tailscale．名前が「アプリ名@ホスト」）で動いているほかのアプリ（それぞれの Claude が自分のリポジトリと決まりを持つ）に頼みごとができる．
 - mcp__apps__list_apps で動いているアプリを見る．mcp__apps__ask_app(app, text) で頼む（相手が終えるまで最大 {WAIT // 60} 分待ち，相手の答えが結果になる）
 - 頼むのは，相手のアプリの中身（図・テーマ・本文など）を相手の決まりで直してもらうとき．頼みには目的・必要な形・置き場所を具体的に書く
 - 利用者の発言の途中にある「@アプリ名」は，あなたへの発言の中でそのアプリに触れたもの（相手には届いていない）．相手に伝えたり頼んだりする必要があれば，あなたが ask_app で話しかける
