@@ -22,6 +22,7 @@ import os
 import secrets
 import threading
 from pathlib import Path
+from urllib.parse import urlparse
 
 # 確かめずに使ってよい道具の既定: 読むことと，git の状態だけ．ほかは画面で確かめる
 READ_ONLY_TOOLS = (
@@ -190,6 +191,7 @@ class Chat:
         self.waiters: dict[str, asyncio.Future] = {}  # 頼んだことの結果待ち（id → 結果）
         self.waiting_on: dict[str, str] = {}  # 結果待ちの相手（id → アプリ名）
         self.mentions: dict[str, str] = {}  # 利用者が @ で直接話しかけた相手（id → アプリ名．返事は欄に出すだけ）
+        self.back: dict[str, dict] = {}  # ほかの PC からの頼みの，結果の返し先（id → {name, url, token}）
         self.inbox: list[dict] = []  # 頼まれたこと・後から届いた結果（会話が空くのを待っている）
         self.serving: dict | None = None  # いま応えている頼み {id, from, depth}
         self.turn_text = ""  # この回の最後の返事（頼まれた回なら，これを頼んだ側に返す）
@@ -610,7 +612,7 @@ class Chat:
         def text(s):
             return {"content": [{"type": "text", "text": s}]}
 
-        @tool("list_apps", "同じ PC で動いている，頼みごとのできるアプリの一覧（名前・作業場所）", {})
+        @tool("list_apps", "同じ PC とほかの PC（名前@ホスト）で動いている，頼みごとのできるアプリの一覧（名前・作業場所）", {})
         async def list_apps(args):
             me = self.config.peer_name
             rows = [f"- {a['name']}（{a['cwd']}）" for a in peers.apps().values() if a["name"] != me]
@@ -639,7 +641,7 @@ class Chat:
         self.waiters[rid] = fut
         self.waiting_on[rid] = app
         try:
-            await asyncio.to_thread(peers.post, target, "/claude-dock/api/peer", {"from": me, "id": rid, "text": body, "depth": depth})
+            await asyncio.to_thread(peers.post, target, "/claude-dock/api/peer", {"from": me, "id": rid, "text": body, "depth": depth, **self._back_info()})
         except Exception as e:  # noqa: BLE001
             self.waiters.pop(rid, None)
             self.waiting_on.pop(rid, None)
@@ -667,14 +669,21 @@ class Chat:
         self.emit({"kind": "mention_out", "to": app, "id": rid, "text": body})
         try:
             await asyncio.to_thread(peers.post, target, "/claude-dock/api/peer",
-                                    {"from": self.config.peer_name, "id": rid, "text": body, "depth": 1, "user": True})
+                                    {"from": self.config.peer_name, "id": rid, "text": body, "depth": 1, "user": True, **self._back_info()})
         except Exception as e:  # noqa: BLE001
             self.mentions.pop(rid, None)
             self.emit({"kind": "error", "text": f"「{app}」に送れませんでした：{e}"})
 
+    def _back_info(self) -> dict:
+        """頼みに添える，結果の返し先（ほかの PC の相手が使う．同じ PC の相手は一覧から引く）．"""
+        port = urlparse(self.peer_url or "").port
+        return {"back_port": port, "back_token": self.peer_token} if port and self.peer_token else {}
+
     async def _peer_request(self, data: dict) -> None:
         from claude_dock import peers
 
+        if isinstance(data.get("back"), dict) and data.get("id"):
+            self.back[str(data["id"])] = data["back"]
         sender, rid, body = str(data.get("from") or "?"), str(data.get("id") or ""), str(data.get("text") or "")
         depth = int(data.get("depth") or 1)
         user = bool(data.get("user"))
@@ -731,7 +740,7 @@ class Chat:
     async def _reply(self, app: str, rid: str, body: str) -> None:
         from claude_dock import peers
 
-        target = peers.apps().get(app)
+        target = self.back.pop(rid, None) or peers.apps().get(app)
         if not target:
             self.emit({"kind": "error", "text": f"「{app}」が動いていないので，結果を返せなかった"})
             return
