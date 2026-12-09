@@ -10,7 +10,9 @@ def test_newer_dock_from_other_app_and_upstream(tmp_path, monkeypatch):
     up = {"v": None}
     monkeypatch.setattr(peers, "upstream_version", lambda: up["v"])
     me = {"name": "私", "pid": os.getpid(), "dock": {"rev": "a" * 40, "time": 100, "subject": "古い"}}
-    other = {"name": "相手", "pid": os.getpid(), "dock": {"rev": "b" * 40, "time": 200, "subject": "#15 自動で再開"}}
+    other = {"name": "相手", "pid": os.getpid(), "dock": {"rev": "b" * 40, "time": 200, "subject": "#15 自動で再開", "main": True}}
+    wip = {"name": "作業中", "pid": os.getpid(), "dock": {"rev": "d" * 40, "time": 900, "subject": "ブランチの途中", "main": False}}
+    (tmp_path / "wip.json").write_text(json.dumps(wip))  # main に入っていない版は知らせない
     (tmp_path / "me.json").write_text(json.dumps(me))
     assert peers.newer_dock("私") is None
     (tmp_path / "other.json").write_text(json.dumps(other))

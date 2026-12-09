@@ -78,6 +78,10 @@ def dock_version() -> dict | None:
     if _ver_cache.get("at", -1e9) > now - 60:
         return _ver_cache.get("v")
     v = _commit("HEAD")
+    if v:  # main に入った版か（作業中のブランチの版は，ほかのアプリへの「新しい版」の知らせにしない）
+        r = subprocess.run(["git", "-C", str(REPO), "merge-base", "--is-ancestor", "HEAD", "origin/main"],
+                           capture_output=True, check=False, timeout=20)
+        v["main"] = r.returncode == 0
     _ver_cache.update(at=now, v=v)
     return v
 
@@ -99,7 +103,8 @@ def newer_dock(me: str | None) -> dict | None:
     best = None
     for a in apps().values():
         d = a.get("dock")
-        newer = a.get("name") != me and d and d.get("time", 0) > mine["time"] and d.get("rev") != mine["rev"]
+        newer = (a.get("name") != me and d and d.get("main") and d.get("time", 0) > mine["time"]
+                 and d.get("rev") != mine["rev"])
         if newer and (not best or d["time"] > best["time"]):
             best = {**d, "where": f"アプリ「{a['name']}」"}
     up = upstream_version()
