@@ -66,6 +66,8 @@ class DockConfig:
     # 欄の吹き出しの左に出すアイコン（短い文字．既定は名前の頭 2 文字）と色（CSS の色．既定は名前から決まる色）
     peer_icon: str = ""
     peer_color: str = ""
+    # 利用の上限で止まったら，上限が解ける時刻に「つづけて」と送って自動で再開する（limit.py）
+    auto_resume: bool = True
 
     @property
     def comments_path(self) -> Path | None:
@@ -175,6 +177,8 @@ class Chat:
         self.session_id: str | None = None
         self.lost: str | None = None  # 接続が切れた会話（次に送るときにつなぎ直す）
         self.busy = False
+        self.limited: dict | None = None  # 利用の上限で止まった回：{"reset": 時刻（epoch 秒）か None, "text": 知らせの文}
+        self._resume_task = None
         self.mode = config.default_mode
         self.items: list[tuple[int, dict, bool]] = []  # (番号, 画面に送るもの, 開き直したときに送り直すか)
         self.seq = 0
@@ -291,7 +295,8 @@ class Chat:
     def state(self) -> dict:
         return {"kind": "state", "session": self.session_id or self.lost, "busy": self.busy, "mode": self.mode,
                 "modes": PERMISSION_MODES, "peer": self.config.peer_name,
-                "icon": self.config.peer_icon, "color": self.config.peer_color}
+                "icon": self.config.peer_icon, "color": self.config.peer_color,
+                "limited": self.limited}
 
     def _mine(self) -> set[str]:
         """印がまだ無くてもアプリの会話とみなすもの: 前に覚えた最後の会話と，この起動で作った会話．"""
@@ -493,6 +498,11 @@ class Chat:
                         self.emit({"kind": "delta", "text": ev["delta"]["text"]}, keep=False)
                 elif isinstance(msg, AssistantMessage):
                     blocks = _blocks(msg.content)
+                    if getattr(msg, "error", None) == "rate_limit":  # 利用の上限：解ける時刻を覚える（自動の再開に使う）
+                        from claude_dock import limit
+
+                        note = " ".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+                        self.limited = {"reset": limit.reset_time(note), "text": note, "spend": limit.is_spend_limit(note)}
                     self.emit({"kind": "assistant", "blocks": blocks})
                     texts = [b["text"] for b in blocks if b.get("type") == "text" and b.get("text")]
                     if texts:
@@ -513,14 +523,47 @@ class Chat:
                     if self.session_id and self.session_id not in self._tagged:
                         await asyncio.to_thread(self._tag, self.session_id)
                     self.emit({"kind": "result", "ms": msg.duration_ms, "error": msg.is_error})
+                    if not msg.is_error and self.limited:  # 上限が解けて回が終わった
+                        self.limited = None
                     self.emit(self.state(), keep=False)
                     await self._turn_done(msg.is_error)
+                    if self.limited:
+                        self._schedule_resume()
         except asyncio.CancelledError:
             return
         except Exception as e:  # noqa: BLE001  セッションが落ちたら画面に出し，次に送るときに同じ会話へつなぎ直す
             self._lose(str(e))
             return
         self._lose("Claude Code が終わった")  # 子プロセスが落ちると，例外なしに受け取りが終わる
+
+    # ---- 利用の上限で止まったときの自動の再開 ----
+    def _schedule_resume(self) -> None:
+        from claude_dock import limit
+
+        lim = self.limited or {}
+        if not self.config.auto_resume:
+            return
+        if lim.get("spend"):  # 月の支払いの上限は時刻では解けない：知らせるだけ
+            self.emit({"kind": "notice", "text": "利用の上限（月の支払い）で止まりました．自動では再開しません"})
+            return
+        at = limit.resume_at(lim.get("reset"))
+        if self._resume_task and not self._resume_task.done():
+            self._resume_task.cancel()
+        self._resume_task = self.loop.create_task(self._resume_later(at))
+        self.emit({"kind": "notice", "text": f"利用の上限で止まりました．{limit.fmt(at)} に自動で再開します"})
+
+    async def _resume_later(self, at: float) -> None:
+        import time as _time
+
+        from claude_dock import limit
+
+        await asyncio.sleep(max(0.0, at - _time.time()))
+        if not self.limited:
+            return
+        if self.busy:  # 人が先に動かしている
+            return
+        self.emit({"kind": "notice", "text": "利用の上限が解ける時刻になったので，止まっていた作業を再開します"})
+        await self._send(limit.RESUME_PROMPT, show={"kind": "user", "blocks": [{"type": "text", "text": limit.RESUME_PROMPT}]})
 
     def _lose(self, why: str) -> None:
         self.busy = False
