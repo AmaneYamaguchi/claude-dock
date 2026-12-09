@@ -21,6 +21,7 @@ import json
 import os
 import secrets
 import threading
+import time
 from pathlib import Path
 
 # 確かめずに使ってよい道具の既定: 読むことと，git の状態だけ．ほかは画面で確かめる
@@ -231,6 +232,7 @@ class Chat:
             if time.monotonic() - getattr(self, "_peer_checked", 0) < 5:
                 return
             self._peer_checked = time.monotonic()
+            self._check_update()
             if peers.needs_reregister(self.config.peer_name, self.peer_token):
                 peers.register(self.config.peer_name, self.peer_url, self.cwd, self.config.peer_icon, self.config.peer_color,
                                token=self.peer_token)
@@ -240,6 +242,18 @@ class Chat:
                                          self.config.peer_icon, self.config.peer_color)
         self._peer_checked = time.monotonic()
         atexit.register(peers.unregister, self.config.peer_name, self.peer_token)
+
+    def _check_update(self) -> None:
+        """claude-dock の新しい版があるか（一分に一度まで）．変われば画面に state を送る（欄の上に帯が出る）．"""
+        from claude_dock import peers
+
+        if time.monotonic() - getattr(self, "_update_checked", -1e9) < 60:
+            return
+        self._update_checked = time.monotonic()
+        u = peers.newer_dock(self.config.peer_name)
+        if (u or {}).get("rev") != (getattr(self, "update", None) or {}).get("rev"):
+            self.update = u
+            self.emit(self.state(), keep=False)
 
     def peer_apps(self) -> list[dict]:
         """@ で話しかけられるアプリ（自分のほか）．"""
@@ -296,7 +310,7 @@ class Chat:
         return {"kind": "state", "session": self.session_id or self.lost, "busy": self.busy, "mode": self.mode,
                 "modes": PERMISSION_MODES, "peer": self.config.peer_name,
                 "icon": self.config.peer_icon, "color": self.config.peer_color,
-                "limited": self.limited}
+                "limited": self.limited, "update": getattr(self, "update", None)}
 
     def _mine(self) -> set[str]:
         """印がまだ無くてもアプリの会話とみなすもの: 前に覚えた最後の会話と，この起動で作った会話．"""
