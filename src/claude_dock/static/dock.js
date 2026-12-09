@@ -18,7 +18,8 @@
 //   dock.ask("…")                              開いて送る（アプリの中のボタンから頼むとき）
 //   dock.watchKeys(document)                   その文書で「/」を押すと欄を開いて入力欄へ移る（自分の document は自動．
 //                                              同じオリジンの iframe の中の文書は，アプリが読み込んだときに渡す）
-// 見た目は CSS で外から変えられる（claude-dock { width: 360px } など）．色は --dock-accent ほか（下の :host）
+// 幅：欄の左の縁をドラッグで変えられる（storage-key ごとに覚える．縁をダブルクリックで元に戻す）
+// 見た目は CSS で外から変えられる（claude-dock { --dock-width: 360px } など）．色は --dock-accent ほか（下の :host）
 
 const LOGO = `<svg viewBox="0 0 24 24" fill="#D97757"><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg>`;
 const SEND = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>`;
@@ -142,6 +143,11 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 /* 残っている会話を流し込んで一番下まで送る間は，欄全体を薄くして操作できないことを示す */
 :host(.replay)::after { content: attr(data-loading); position: absolute; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
   background: rgba(247,247,245,.7); color: var(--dock-muted); font-size: 13px; cursor: progress; }
+/* 左の縁：ドラッグで幅を変える */
+.grip { display: none; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; z-index: 25; cursor: col-resize; touch-action: none; }
+:host([open]) .grip { display: block; }
+.grip:hover, .grip.drag { background: color-mix(in srgb, var(--dock-accent) 40%, transparent); }
+:host(.resizing) { user-select: none; }
 /* 重ねるとき：右下に浮かべ，背景を半透明にして下の画面が透けて見えるようにする */
 :host([overlay][open]) { position: fixed; right: 12px; bottom: 12px; height: min(72vh, 680px); z-index: 10;
   border: 1px solid rgba(0,0,0,.12); border-radius: 12px; overflow: hidden; background: rgba(255,255,255,.3);
@@ -153,6 +159,7 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 @media (max-width: 760px) {
   :host([open]), :host([overlay][open]) { position: fixed; inset: auto 0 0 0; height: 70vh; width: auto; z-index: 20; border: 0; border-radius: 0;
     border-top: 2px solid #1f2328; box-shadow: 0 -4px 16px rgba(0,0,0,.15); background: var(--dock-bg); backdrop-filter: none; }
+  :host([open]) .grip { display: none; }
 }
 `;
 
@@ -241,6 +248,7 @@ class ClaudeDock extends HTMLElement {
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${STYLE}</style>
       <button class="launch" title="Claude と話す" aria-label="Claude と話す">${LOGO}</button>
+      <div class="grip" title="ドラッグで幅を変える（ダブルクリックで元の幅に）"></div>
       <div class="panel">
         <div class="bar">
           <button class="new" title="新しい会話を始める">+ New</button>
@@ -280,6 +288,36 @@ class ClaudeDock extends HTMLElement {
     q(".back").addEventListener("click", () => this.#leaveView());
     this.$.mode.addEventListener("change", (e) => this.#post({ kind: "mode", mode: e.target.value }));
     this.$.sess.addEventListener("change", (e) => this.#pickSession(e.target.value));
+    this.#grip(q(".grip"));
+  }
+
+  // 左の縁をドラッグして幅を変える（ポインタを捕まえるので，下の iframe の上を通っても途切れない）
+  #grip(g) {
+    let x0 = 0, w0 = 0;
+    const move = (e) => this.#setWidth(w0 + (x0 - e.clientX));
+    g.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      x0 = e.clientX; w0 = this.getBoundingClientRect().width;
+      g.setPointerCapture(e.pointerId);
+      g.classList.add("drag"); this.classList.add("resizing");
+      g.addEventListener("pointermove", move);
+    });
+    const end = () => {
+      if (!g.classList.contains("drag")) return;
+      g.removeEventListener("pointermove", move);
+      g.classList.remove("drag"); this.classList.remove("resizing");
+      this.#store("width", Math.round(this.getBoundingClientRect().width));
+      this.dispatchEvent(new CustomEvent("dock-resize", { detail: { width: this.getBoundingClientRect().width } }));
+    };
+    g.addEventListener("pointerup", end);
+    g.addEventListener("pointercancel", end);
+    g.addEventListener("dblclick", () => { this.style.removeProperty("--dock-width"); this.#store("width", null); });
+  }
+
+  #setWidth(w) {
+    const max = Math.max(320, window.innerWidth - 240);  // 左のページが少しは残るように
+    this.style.setProperty("--dock-width", `${Math.round(Math.min(max, Math.max(280, w)))}px`);
   }
 
   get api() { return this.getAttribute("api") || "/api/chat"; }
@@ -303,6 +341,8 @@ class ClaudeDock extends HTMLElement {
     }
     if (!this.hasAttribute("no-slash")) this.watchKeys(document);
     this.#placeholder();
+    const w = this.#store("width");
+    if (typeof w === "number") this.#setWidth(w);
     if (this.#store("chat") && !this.isOpen) this.open();
   }
 
