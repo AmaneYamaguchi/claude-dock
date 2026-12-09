@@ -17,9 +17,12 @@ import json
 import os
 import re
 import secrets
+import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 from claude_dock.session import CACHE
 
@@ -42,6 +45,69 @@ def _alive(pid: int) -> bool:
     return True
 
 
+# ---- claude-dock の版（更新の知らせ．2026-12-09） ----
+REPO = Path(__file__).resolve().parents[2]  # claude-dock の置き場（submodule など）
+FETCH_EVERY = 30 * 60
+_ver_cache: dict = {}
+_fetched = 0.0
+
+
+def _git(*args: str) -> str:
+    try:
+        r = subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True, timeout=20, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def _commit(ref: str) -> dict | None:
+    out = _git("log", "-1", "--format=%H%x09%ct%x09%s", ref)
+    if not out:
+        return None
+    rev, ct, subject = (out.split("\t", 2) + ["", ""])[:3]
+    if subject.startswith("Merge pull request"):  # PR の取り込みなら，取り込んだ側の題を添える（何が変わったかが分かるように）
+        num = subject.split()[3] if len(subject.split()) > 3 else ""
+        inner = _git("log", "-1", "--format=%s", f"{rev}^2")
+        subject = f"{num} {inner}".strip() if inner else subject
+    return {"rev": rev, "time": int(ct or 0), "subject": subject}
+
+
+def dock_version() -> dict | None:
+    """このアプリが使っている claude-dock の版（commit・時刻・題）．git でなければ None．"""
+    now = time.monotonic()
+    if _ver_cache.get("at", -1e9) > now - 60:
+        return _ver_cache.get("v")
+    v = _commit("HEAD")
+    _ver_cache.update(at=now, v=v)
+    return v
+
+
+def upstream_version() -> dict | None:
+    """手元に取ってある origin/main の版．FETCH_EVERY ごとに裏で取り直す（ネットにつながらなければ前のまま）．"""
+    global _fetched
+    if time.monotonic() - _fetched > FETCH_EVERY:
+        _fetched = time.monotonic()
+        threading.Thread(target=_git, args=("fetch", "-q", "origin", "main"), daemon=True).start()
+    return _commit("origin/main")
+
+
+def newer_dock(me: str | None) -> dict | None:
+    """このアプリの claude-dock より新しい版があれば {rev, time, subject, where}．ほかのアプリが使っている版と，origin/main を見る．"""
+    mine = dock_version()
+    if not mine:
+        return None
+    best = None
+    for a in apps().values():
+        d = a.get("dock")
+        newer = a.get("name") != me and d and d.get("time", 0) > mine["time"] and d.get("rev") != mine["rev"]
+        if newer and (not best or d["time"] > best["time"]):
+            best = {**d, "where": f"アプリ「{a['name']}」"}
+    up = upstream_version()
+    if up and up["time"] > mine["time"] and up["rev"] != mine["rev"] and (not best or up["time"] >= best["time"]):
+        best = {**up, "where": "GitHub の main"}
+    return best
+
+
 def register(name: str, url: str, cwd: str, icon: str = "", color: str = "", token: str | None = None) -> str:
     """このアプリを一覧に載せ，合言葉を返す（同じ名前で動いているものがあれば上書きする）．token を渡せばその合言葉で載り直す．"""
     APPS.mkdir(parents=True, exist_ok=True)
@@ -50,7 +116,7 @@ def register(name: str, url: str, cwd: str, icon: str = "", color: str = "", tok
     f = APPS / f"{slug(name)}.json"
     tmp = f.with_suffix(".tmp")
     tmp.write_text(json.dumps({"name": name, "url": url.rstrip("/"), "token": token, "pid": os.getpid(), "cwd": cwd,
-                               "icon": icon, "color": color,
+                               "icon": icon, "color": color, "dock": dock_version(),
                                "started": time.time()}, ensure_ascii=False))
     os.chmod(tmp, 0o600)
     tmp.replace(f)
