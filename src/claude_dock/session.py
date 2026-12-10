@@ -22,6 +22,7 @@ import os
 import secrets
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from claude_dock.proc import alive
@@ -71,6 +72,8 @@ class DockConfig:
     peer_color: str = ""
     # 利用の上限で止まったら，上限が解ける時刻に「つづけて」と送って自動で再開する（limit.py）
     auto_resume: bool = True
+    # 画面の［再起動］や Claude の道具 restart_app で，サーバーが自分を起動し直す前に呼ぶもの（書きかけの保存など）
+    on_restart: Callable[[], None] | None = None
 
     @property
     def comments_path(self) -> Path | None:
@@ -413,7 +416,7 @@ class Chat:
             system_prompt={"type": "preset", "preset": "claude_code", "append": self.config.system_append()},
             can_use_tool=self._can_use_tool,
             allowed_tools=list(self.config.pre_allowed) + (["mcp__apps__list_apps", "mcp__apps__ask_app"] if self.config.peer_name else []),
-            mcp_servers={"apps": self._peer_tools()} if self.config.peer_name else {},
+            mcp_servers={**({"apps": self._peer_tools()} if self.config.peer_name else {}), "dock": self._dock_tools()},
             include_partial_messages=True,
             resume=resume,
             fork_session=bool(resume) and fork,  # 写すときは元の会話（ターミナルの会話）を書き換えない
@@ -632,6 +635,8 @@ class Chat:
             self.emit(self.state(), keep=False)
         elif kind == "new":
             await self.start()
+        elif kind == "restart":
+            self.request_restart()
         elif kind == "resume" and data.get("id"):  # アプリの会話を続ける
             sid = data["id"]
             if sid == (self.session_id or self.lost) and self.client:
@@ -682,6 +687,47 @@ class Chat:
             return text(await self._ask(str(args.get("app") or ""), str(args.get("text") or "")))
 
         return create_sdk_mcp_server("apps", tools=[list_apps, ask_app])
+
+    def _dock_tools(self):
+        """このアプリ自身の道具（再起動）．"""
+        from claude_agent_sdk import create_sdk_mcp_server, tool
+
+        @tool("restart_app", "このアプリ（サーバー）を起動し直す．claude-dock やアプリの Python のコードを変えて再起動が要るときに使う．"
+              "今の返事が終わってから起動し直し，画面は自動で読み込み直す．会話は記録から続く", {})
+        async def restart_app(args):
+            self.request_restart()
+            return {"content": [{"type": "text", "text": "この返事が終わったら起動し直す．利用者には「再起動します」と短く伝えて返事を終える"}]}
+
+        return create_sdk_mcp_server("dock", tools=[restart_app])
+
+    # ---- 再起動（画面の［再起動］・道具 restart_app） ----
+    def request_restart(self) -> None:
+        """返事の最中なら終わってから，そうでなければすぐに起動し直す．"""
+        if self.busy:
+            self.restart_pending = True
+            self.emit({"kind": "notice", "text": "今の返事が終わったら，アプリを起動し直します"})
+            return
+        self._restart_now()
+
+    def _restart_now(self) -> None:
+        import sys
+
+        self.restart_pending = False
+        self.emit({"kind": "restarting"}, keep=False)
+        if self.config.on_restart:
+            try:
+                self.config.on_restart()
+            except Exception as e:  # noqa: BLE001  保存に失敗しても起動し直す（知らせだけ）
+                self.emit({"kind": "error", "text": f"起動し直す前の片付けに失敗：{e}"})
+        argv = list(getattr(sys, "orig_argv", None) or [sys.executable, *sys.argv])
+
+        def go():
+            try:
+                os.execv(sys.executable, [sys.executable, *argv[1:]])
+            except OSError as e:
+                self.emit({"kind": "error", "text": f"起動し直せなかった：{e}（ターミナルから起動し直してください）"})
+
+        threading.Timer(0.8, go).start()  # 画面に「起動し直す」が届いてから
 
     async def _ask(self, app: str, body: str) -> str:
         from claude_dock import peers
@@ -786,6 +832,9 @@ class Chat:
         x, self.serving = self.serving, None
         if x:
             await self._reply(x["from"], x["id"], (self.turn_text or "（答えがなかった）") + ("\n（途中で止まった）" if error else ""))
+        if getattr(self, "restart_pending", False):  # 返事が終わったので起動し直す（待っている頼みは起動し直したあとに来る）
+            self._restart_now()
+            return
         await self._drain()
 
     async def _reply(self, app: str, rid: str, body: str) -> None:
