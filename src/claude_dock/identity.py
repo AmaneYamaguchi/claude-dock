@@ -40,3 +40,29 @@ def who(host: str) -> dict:
     _whois[host] = out
     return out
 
+
+
+_same: dict[str, bool] = {}
+
+
+def _ts_json(*args: str) -> dict:
+    r = subprocess.run(["tailscale", args[0], "--json", *args[1:]], capture_output=True, text=True, timeout=3, check=False)
+    return json.loads(r.stdout)
+
+
+def same_tailnet_user(host: str) -> bool:
+    """接続元が，この PC と同じ Tailscale の利用者の端末か（ほかの PC のアプリからの頼みを受けてよいか）．"""
+    if host in _same:
+        return _same[host]
+    ok = False
+    try:
+        ip = ipaddress.ip_address(host)
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        if ip in ipaddress.ip_network("100.64.0.0/10") or ip in ipaddress.ip_network("fd7a:115c:a1e0::/48"):
+            me = _ts_json("status")["Self"]["UserID"]
+            them = _ts_json("whois", str(ip))["UserProfile"]["ID"]
+            ok = bool(me) and me == them
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        ok = False
+    _same[host] = ok
+    return ok

@@ -23,7 +23,8 @@
 - POST /api/chat              画面からの操作（prompt・answer・interrupt・mode・new・resume・copy）
 - GET  /claude-dock/comments.js  コメントの部品（<claude-comments>）
 - GET  /claude-dock/api/comments?page=&rev=  コメントの一覧（rev が今と同じなら {"same": true} だけ返す）．DockConfig.comments を有効にしたときだけ
-- POST /claude-dock/api/peer         ほかのアプリの Claude からの頼み（この PC から，合言葉 X-Dock-Token が合うときだけ）
+- POST /claude-dock/api/peer         ほかのアプリの Claude からの頼み（この PC か同じ Tailscale の利用者の端末から，合言葉 X-Dock-Token が合うときだけ）
+- GET  /claude-dock/api/peer-apps    この PC で動いているアプリの一覧（ほかの PC のアプリが聞く．同じ Tailscale の利用者の端末からだけ）
 - POST /claude-dock/api/peer-result  頼んだことの結果（同じ）
 - POST /claude-dock/api/peer-log     頼みに応えた回の経過を返す（同じ）
 - GET  /api/chat/apps                @ で話しかけられるアプリの一覧
@@ -41,6 +42,7 @@ import ipaddress
 import json
 import re
 import secrets
+import socket
 from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
@@ -48,6 +50,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from claude_dock.comments import CLAUDE, get_store
+from claude_dock.identity import same_tailnet_user
 from claude_dock.identity import who as default_who
 from claude_dock.session import DockConfig, get_chat
 
@@ -56,6 +59,7 @@ COMMENTS = "/claude-dock/api/comments"  # アプリの道とぶつからない�
 PEER = "/claude-dock/api/peer"
 PEER_RESULT = "/claude-dock/api/peer-result"
 PEER_LOG = "/claude-dock/api/peer-log"
+PEER_APPS = "/claude-dock/api/peer-apps"
 STATIC_PREFIX = "/claude-dock/"
 STATIC = Path(__file__).resolve().parent / "static"
 _TAILSCALE = ipaddress.ip_network("100.64.0.0/10")  # Tailscale（CGNAT の範囲）
@@ -129,22 +133,56 @@ def _register(h: BaseHTTPRequestHandler, config: DockConfig) -> None:
         register(config, h.server.server_address[1])
 
 
-def _peer_ok(h: BaseHTTPRequestHandler, config: DockConfig) -> bool:
-    """ほかのアプリからの送りか：この PC から，合言葉が合う．"""
+def _is_loopback(h: BaseHTTPRequestHandler) -> bool:
     try:
         ip = ipaddress.ip_address(h.client_address[0])
     except ValueError:
         return False
-    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return (getattr(ip, "ipv4_mapped", None) or ip).is_loopback
+
+
+def _peer_host_ok(h: BaseHTTPRequestHandler) -> bool:
+    """ほかのアプリが送ってよい接続元：この PC か，同じ Tailscale の利用者の端末．"""
+    return _is_loopback(h) or same_tailnet_user(h.client_address[0])
+
+
+def _peer_ok(h: BaseHTTPRequestHandler, config: DockConfig) -> bool:
+    """ほかのアプリからの送りか：この PC か同じ Tailscale の利用者の端末から，合言葉が合う．"""
     token = get_chat(config).peer_token if config.peer_name else None
     got = h.headers.get("X-Dock-Token") or ""
-    return bool(ip.is_loopback and token and secrets.compare_digest(got, token))
+    return bool(token and secrets.compare_digest(got, token) and _peer_host_ok(h))
+
+
+def _peer_from_remote(h: BaseHTTPRequestHandler, data: dict, path: str) -> dict:
+    """ほかの PC からの頼み・結果：送り手の名前を「名前@ホスト」にし，頼みなら結果の返し先（送り手のポートと合言葉）を付ける．"""
+    if _is_loopback(h):
+        return data
+    host = h.client_address[0]
+    ip = ipaddress.ip_address(host)
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    label = default_who(str(ip)).get("name") or str(ip)
+    data = {**data, "from": f"{data.get('from') or '?'}@{label}"}
+    port, token = data.pop("back_port", None), data.pop("back_token", None)
+    if path == PEER and isinstance(port, int) and token:
+        h_ = f"[{ip}]" if ip.version == 6 else str(ip)
+        data["back"] = {"name": data["from"], "url": f"http://{h_}:{port}", "token": str(token)}
+    return data
 
 
 def handle_get(h: BaseHTTPRequestHandler, config: DockConfig, allow: Allow = _default_allow,
                allow_comment: Allow | None = None, who: Who = _default_who) -> bool:
     """会話の欄・コメントの GET なら答えて True．ほかの道なら何もせず False．"""
     url = urlparse(h.path)
+    if url.path == PEER_APPS:
+        if not (config.peer_name and _peer_host_ok(h)):
+            h.send_error(HTTPStatus.FORBIDDEN)
+            return True
+        from claude_dock import peers
+
+        _register(h, config)
+        keep = ("name", "url", "token", "cwd", "icon", "color")
+        _json(h, {"host": socket.gethostname(), "apps": [{k: a.get(k, "") for k in keep} for a in peers.local_apps().values()]})
+        return True
     if url.path.startswith((STATIC_PREFIX, API)):
         _register(h, config)
     if url.path == COMMENTS and config.comments_path:
@@ -252,6 +290,7 @@ def handle_post(h: BaseHTTPRequestHandler, config: DockConfig, allow: Allow = _d
         if path == PEER_LOG:
             _json(h, {"items": chat.peer_log(str(data.get("id") or ""))})
             return True
+        data = _peer_from_remote(h, data, path)
         (chat.peer_request if path == PEER else chat.peer_result)(data)
         _json(h, {"ok": True})
         return True

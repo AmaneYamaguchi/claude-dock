@@ -262,3 +262,61 @@ def test_reregister(tmp_path, monkeypatch):
     a._peer_checked = time.monotonic() - 10
     a.register_peer(8800)
     assert peers.apps()["論文"]["token"] == tok
+
+
+def test_remote_apps(tmp_path, monkeypatch):
+    """ほかの PC の入口に一覧を聞き，「名前@ホスト」として混ぜる．受け口は同じ Tailscale の利用者だけに答える．"""
+    peers.register("テーマ分析", "http://127.0.0.1:8765", "/t")
+    config = DockConfig(cwd="/x", peer_name="テーマ分析")
+    monkeypatch.setattr(hs, "get_chat", lambda config: FakeChat())
+    allowed = {"v": True}
+    monkeypatch.setattr(hs, "_peer_host_ok", lambda h: allowed["v"])
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            if not hs.handle_get(self, config):
+                self.send_error(404)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setenv("CLAUDE_DOCK_REMOTES", f"http://localhost:{srv.server_port}")
+        monkeypatch.setitem(peers._remote, "t", -1e9)
+        got = peers.apps()
+        assert got["テーマ分析@localhost"]["url"] == "http://localhost:8765" and got["テーマ分析@localhost"]["remote"] == "localhost"
+        assert "テーマ分析" in got  # この PC の分はそのままの名前
+        allowed["v"] = False
+        monkeypatch.setitem(peers._remote, "t", -1e9)
+        assert set(peers.apps()) == {"テーマ分析"}  # 断られたら混ぜない
+        monkeypatch.setenv("CLAUDE_DOCK_REMOTES", "")
+        assert peers.remote_apps() == {}
+    finally:
+        srv.shutdown()
+
+
+def test_remote_request_gets_back(tmp_path, monkeypatch):
+    """ほかの PC からの頼みは送り手を「名前@ホスト」にし，結果は添えられた返し先に返す．"""
+    class Fake:
+        client_address = ("100.100.1.2", 5000)
+
+    monkeypatch.setattr(hs, "default_who", lambda host: {"name": "other-pc", "kind": "pc"})
+    d = hs._peer_from_remote(Fake(), {"from": "論文", "id": "r1", "text": "x", "back_port": 8800, "back_token": "tk"}, hs.PEER)
+    assert d["from"] == "論文@other-pc" and d["back"] == {"name": "論文@other-pc", "url": "http://100.100.1.2:8800", "token": "tk"}
+    assert "back_port" not in d
+
+    class Local:
+        client_address = ("127.0.0.1", 5000)
+
+    assert hs._peer_from_remote(Local(), {"from": "論文", "back_port": 1}, hs.PEER)["from"] == "論文"
+
+    b = _chat(tmp_path, "テーマ分析")
+    replies = []
+    monkeypatch.setattr(peers, "post", lambda app, path, body, timeout=10: replies.append((app["url"], path, body)) or {})
+    b.back["r1"] = d["back"]
+    _run(b, b._reply("論文@other-pc", "r1", "直した"))
+    assert replies == [("http://100.100.1.2:8800", "/claude-dock/api/peer-result", {"from": "テーマ分析", "id": "r1", "text": "直した"})]
+    b.peer_url, b.peer_token = "http://127.0.0.1:8765", "me"
+    assert b._back_info() == {"back_port": 8765, "back_token": "me"}
