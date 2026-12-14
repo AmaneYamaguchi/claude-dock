@@ -17,6 +17,8 @@ from claude_dock import httpserver as hs
 def apps_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(peers, "APPS", tmp_path / "apps")
     monkeypatch.setattr(session, "live_sessions", lambda: set())
+    monkeypatch.setenv("CLAUDE_DOCK_REMOTES", "")  # この PC の設定（ほかの PC・中継）を混ぜない
+    monkeypatch.setenv("CLAUDE_DOCK_RELAYS", str(tmp_path / "no-relays.json"))
 
 
 def test_registry(tmp_path):
@@ -320,3 +322,31 @@ def test_remote_request_gets_back(tmp_path, monkeypatch):
     assert replies == [("http://100.100.1.2:8800", "/claude-dock/api/peer-result", {"from": "テーマ分析", "id": "r1", "text": "直した"})]
     b.peer_url, b.peer_token = "http://127.0.0.1:8765", "me"
     assert b._back_info() == {"back_port": 8765, "back_token": "me"}
+
+
+def test_relay(tmp_path, monkeypatch):
+    got = tmp_path / "got.json"
+    script = tmp_path / "relay.py"
+    script.write_text(f"import sys, pathlib\npathlib.Path({str(got)!r}).write_text(sys.stdin.read())\nprint('受付 #7')\n")
+    conf = tmp_path / "relays.json"
+    conf.write_text(json.dumps({"relays": [{"name": "秘書", "command": [sys.executable, str(script)], "note": "外の秘書"},
+                                           {"name": "壊れ", "command": "文字列は不可"}]}))
+    monkeypatch.setenv("CLAUDE_DOCK_RELAYS", str(conf))
+    assert set(peers.apps()) == {"秘書"} and peers.apps()["秘書"]["cwd"] == "外の秘書"
+    a = _chat(tmp_path, "テーマ分析")
+    out = _run(a, a._ask("秘書", "表を直して"))
+    assert "受付 #7" in out and "待たない" in out
+    body = json.loads(got.read_text())
+    assert body["from"] == "テーマ分析" and body["text"] == "表を直して" and body["id"]
+    assert ("peer_out", "秘書") in [(it["kind"], it.get("to")) for _, it, _ in a.items]
+    sends = []
+
+    async def fake_send(text, show=None):
+        sends.append((text, show))
+        return True
+
+    monkeypatch.setattr(a, "_send", fake_send)
+    _run(a, a._handle({"kind": "mention", "app": "秘書", "text": "@秘書 予定を調べて"}))  # @ の頼みは，この欄の Claude が文脈を添えて渡す
+    assert len(sends) == 1 and "ask_app" in sends[0][0] and sends[0][1]["blocks"][0]["text"] == "@秘書 予定を調べて"
+    script.write_text("import sys\nsys.exit('gh が無い')\n")
+    assert "渡せなかった" in _run(a, a._ask("秘書", "x"))
