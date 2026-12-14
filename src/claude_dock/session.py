@@ -739,6 +739,14 @@ class Chat:
         if not target or app == me:
             names = [a for a in peers.apps() if a != me]
             return f"「{app}」というアプリは動いていない（動いているもの：{'，'.join(names) or 'なし'}）"
+        if target.get("relay"):  # 中継の相手：渡すだけで待たない（結果は後から peer-result で届く）
+            rid = secrets.token_hex(4)
+            try:
+                got = await asyncio.to_thread(peers.send_relay, target, {"from": me, "id": rid, "text": body, "url": self.peer_url or ""})
+            except Exception as e:  # noqa: BLE001
+                return f"「{app}」に渡せなかった：{e}"
+            self.emit({"kind": "peer_out", "to": app, "id": rid, "text": body})
+            return f"「{app}」に渡した（{got or '受付済み'}）．相手は待たない．結果は後からこの会話に <{peers.TAG_BACK}> として届く"
         depth = (self.serving["depth"] if self.serving else 0) + 1
         if depth > peers.MAX_DEPTH:
             return f"頼みの往復が {peers.MAX_DEPTH} 段を超えるので送らない．頼んだ側への答えの中で，必要なことを伝える"
@@ -769,6 +777,12 @@ class Chat:
             return
         if not target or app == self.config.peer_name:
             self.emit({"kind": "error", "text": f"「{app}」というアプリは動いていません"})
+            return
+        if target.get("relay"):  # 中継の相手：この欄の Claude が文脈をまとめて渡す（利用者が説明し直さなくて済むように）
+            text = (f"（利用者が @{app} で「{app}」への頼みを書いた．「{app}」は中継の相手で，この会話を見られない．"
+                    f"この会話の文脈（目的・経緯・決まったこと・関係するファイル・報告の仕方）をまとめて頼みの中身に添え，"
+                    f"mcp__apps__ask_app で「{app}」に渡す．渡したら，何を渡したかを利用者に短く伝える）\n\n{body}")
+            await self._send(text, show={"kind": "user", "blocks": [{"type": "text", "text": body}]})
             return
         rid = secrets.token_hex(4)
         self.mentions[rid] = app

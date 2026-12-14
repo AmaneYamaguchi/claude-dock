@@ -89,6 +89,12 @@ register(CONFIG, port)  # サーバーを起動したときに一覧に載せる
   （または環境変数 `CLAUDE_DOCK_REMOTES` にカンマ区切り）を書くと，その PC のアプリが「名前@ホスト」として一覧に出る．
   一覧（`GET /claude-dock/api/peer-apps`）と頼みは，この PC か同じ Tailscale の利用者の端末（`tailscale whois`）からだけ受ける．
   結果は頼みに添えた返し先へ返すので，片方の PC に書くだけで往復できる．相手のアプリは Tailscale から届くアドレスで待ち受けていること
+- 中継の相手：claude-dock の外にいる相手（ほかのエージェントなど）も，命令を一つ書けば一覧に出て，@ や ask_app で頼める．
+  `~/.config/claude-dock/relays.json`（または環境変数 `CLAUDE_DOCK_RELAYS` にその場所）に
+  `{"relays": [{"name": "相手", "command": ["python", "/path/to/relay.py"], "note": "相手の説明"}]}` と書く．
+  命令は標準入力に `{"from", "id", "text", "url"}` の JSON を受けて相手に渡し，標準出力に短い知らせを書いて 0 で終える．待たない．
+  相手は結果を後から頼んだアプリの `POST /claude-dock/api/peer-result`（`{"from": 相手, "id", "text"}`，合言葉つき）に返す．
+  利用者が欄で「@相手 …」と書くと，相手にはそのまま送らず，この欄の Claude が会話の文脈をまとめて渡す（相手はこの会話を見られないので）
 - 見本：`examples/demo.py --peer 見本A --cwd <場所> --port 8791` と `--peer 見本B ... --port 8792` を立て，見本A に「見本B に〜と頼んで」
 
 ## 運用：各リポジトリに submodule として入れる
