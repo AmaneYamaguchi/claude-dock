@@ -229,22 +229,33 @@ export function md(text) {
       continue;
     }
     if (/^\s*([-*]|\d+\.)\s+/.test(l)) {  // 箇条書き．字下げで入れ子にする（深い行は直前の項目の中へ）
-      const LI = /^(\s*)([-*]|\d+\.)\s+(.*)$/;
+      // 字下げした続きの行は直前の項目の中へ．項目の間の空行では一覧を切らない（番号が 1. に戻らないように）
+      const LI = /^(\s*)([-*]|\d+\.)\s+(.*)$/, CONT = /^\s+\S/;
       const items = [];
-      for (; i < lines.length && LI.test(lines[i]); i++) {
-        const [, sp, mk, body] = lines[i].match(LI);
-        items.push({ d: sp.replace(/\t/g, "    ").length, ol: /\d/.test(mk), html: inl(body) });
+      for (; i < lines.length; i++) {
+        const ln = lines[i];
+        if (LI.test(ln)) {
+          const [, sp, mk, body] = ln.match(LI);
+          items.push({ d: sp.replace(/\t/g, "    ").length, ol: /\d/.test(mk), n: parseInt(mk, 10), html: inl(body) });
+        } else if (CONT.test(ln)) {
+          items[items.length - 1].html += "<br>" + inl(ln.trim());
+        } else if (!ln.trim()) {
+          let k = i + 1;
+          while (k < lines.length && !lines[k].trim()) k++;
+          if (k < lines.length && (LI.test(lines[k]) || CONT.test(lines[k]))) i = k - 1; else break;
+        } else break;
       }
       const build = (from, to) => {
         let h = "", j = from;
-        const tag = items[from].ol ? "ol" : "ul";
+        const it0 = items[from], tag = it0.ol ? "ol" : "ul";
+        const start = it0.ol && it0.n > 1 ? ` start="${it0.n}"` : "";
         while (j < to) {
           let k = j + 1;
           while (k < to && items[k].d > items[j].d) k++;
           h += `<li>${items[j].html}${k > j + 1 ? build(j + 1, k) : ""}</li>`;
           j = k;
         }
-        return `<${tag}>${h}</${tag}>`;
+        return `<${tag}${start}>${h}</${tag}>`;
       };
       out.push(build(0, items.length)); continue;
     }
