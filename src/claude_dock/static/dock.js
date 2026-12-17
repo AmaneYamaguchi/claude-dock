@@ -39,6 +39,7 @@ const T = {
   answered: { allow: "許可した", always: "いつも許可にした", deny: "断った" },
   peerOut: (a) => `→ 「${a}」に頼んだこと`, peerIn: (a) => `← 「${a}」からの頼み`, peerBack: (a) => `← 「${a}」からの結果`,
   noApps: "話しかけられるほかのアプリが動いていません", noMatch: "その名前のアプリはありません",
+  noSkills: "その名前のスキル・コマンドはありません", scope: { project: "この作業場所", user: "利用者", plugin: "プラグイン" },
   selfMark: "（この欄）", selfTitle: "この欄の Claude に送る（ふつうに送るのと同じ）",
   peerInUser: (a) => `← 「${a}」の欄から（利用者）`, trace: "経過", traceTitle: "相手のアプリの Claude がこの件でしたこと（発言と使った道具）を見る",
   traceNone: "経過は見つかりませんでした（相手の会話が切り替わったか，まだ終わっていません）", traceLoading: "読み込んでいます…",
@@ -131,6 +132,9 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
   border-color: color-mix(in srgb, var(--c) 45%, white); color: color-mix(in srgb, var(--c) 75%, black); }
 .mention button.on { outline: 2px solid var(--c); }
 .mention .none { color: var(--dock-muted); font-size: 12px; }
+.mention.slash { flex-direction: column; flex-wrap: nowrap; max-height: 40vh; overflow-y: auto; gap: 2px; }
+.mention.slash button { display: block; width: 100%; text-align: left; border-radius: 6px; padding: 3px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mention.slash button .d { color: var(--dock-muted); margin-left: 8px; font-size: 11.5px; }
 /* ほかのアプリとのやりとり（→ 頼んだこと，← 頼まれたこと・結果） */
 .log .peer { border: 1px solid #c4b5fd; background: #f5f3ff; border-radius: 8px; padding: 6px 10px; font-size: 13px; overflow-wrap: anywhere; line-height: 1.5; }
 .log .peer.out { align-self: flex-end; max-width: 92%; border-color: #a5b4fc; background: #eef2ff; }
@@ -173,6 +177,7 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 
 // メンション：「@」の前が文の先頭・空白・英数字以外（日本語の直後でもよい．メールアドレスの「@」は除く）
 const MENTION_AT = /(?:^|[^A-Za-z0-9._%+-])@([^\s@]*)$/;
+const SLASH_AT = /^\s*\/([^\s\/]*)$/;  // 入力欄の頭の「/名前」（スキル・コマンド）
 const MENTION_ALL = /(?:^|[^A-Za-z0-9._%+-])@([^\s@]+)/g;
 // アプリの名前から色相（同じアプリはいつも同じ色）
 const hue = (name) => [...String(name)].reduce((h, c) => (h * 31 + c.codePointAt(0)) % 360, 7);
@@ -295,7 +300,7 @@ class ClaudeDock extends HTMLElement {
     this.$.text.addEventListener("input", () => this.#suggest());
     this.$.text.addEventListener("click", () => this.#suggest());
     this.$.mention.addEventListener("mousedown", (e) => e.preventDefault());
-    this.$.mention.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) this.#pick(b.dataset.app); });
+    this.$.mention.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) this.#pickAny(b); });
     this.$.neu.addEventListener("click", () => { this.#leaveView(); this.#post({ kind: "new" }); });  // 今の会話は「会話を選ぶ」から開ける
     this.$.copy.addEventListener("click", () => { const id = this.s.viewing; this.#leaveView(); this.#post({ kind: "copy", id }); });
     q(".back").addEventListener("click", () => this.#leaveView());
@@ -463,6 +468,8 @@ class ClaudeDock extends HTMLElement {
   async #suggest() {
     const ta = this.$.text, box = this.$.mention;
     const before = ta.value.slice(0, ta.selectionStart);
+    if (await this.#suggestSlash(before)) return;
+    box.classList.remove("slash");
     const m = ta.selectionStart === ta.selectionEnd && before.match(MENTION_AT);
     if (!m) { box.hidden = true; this.mentionAt = null; return; }
     const snapshot = ta.value;
@@ -476,6 +483,44 @@ class ClaudeDock extends HTMLElement {
     box.innerHTML = hits.length
       ? hits.map((a, i) => `<button data-app="${escH(a)}" class="${i ? "" : "on"}" style="--c:${escH(this.#info(a).color)}" title="${a === this.self ? T.selfTitle : ""}">@${escH(a)}${a === this.self ? T.selfMark : ""}</button>`).join("")
       : `<span class="none">${all.length ? T.noMatch : T.noApps}</span>`;
+  }
+
+  // 入力欄の頭が「/名前」の間，スキル・コマンドの候補を縦に並べて出す（名前の頭が合うものを先に，含むものを後に）
+  async #suggestSlash(before) {
+    const ta = this.$.text, box = this.$.mention;
+    const m = ta.selectionStart === ta.selectionEnd && !this.readonly && before.match(SLASH_AT);
+    if (!m) { if (this.slashAt) { this.slashAt = null; box.hidden = true; } return false; }
+    const snapshot = ta.value;
+    if (!m[1] || !this.skills) {  // 「/」を打つたびに取り寄せ直す（入れたばかりのスキルも出す）
+      const r = await fetch(`${this.api}/skills`).catch(() => null);
+      this.skills = r && r.ok ? await r.json() : [];
+    }
+    if (ta.value !== snapshot) return true;
+    this.slashAt = [before.length - m[1].length - 1, before.length];
+    this.mentionAt = null;
+    const q = m[1].toLowerCase(), xs = this.skills || [];
+    const hits = [...xs.filter((x) => x.name.toLowerCase().startsWith(q)), ...xs.filter((x) => !x.name.toLowerCase().startsWith(q) && x.name.toLowerCase().includes(q))];
+    box.classList.add("slash");
+    box.hidden = false;
+    box.innerHTML = hits.length
+      ? hits.map((x, i) => `<button data-skill="${escH(x.name)}" class="${i ? "" : "on"}" style="--c:var(--dock-accent)" title="${escH(`${x.description}（${T.scope[x.scope] || x.scope}）`)}">/${escH(x.name)}<span class="d">${escH(x.description)}</span></button>`).join("")
+      : `<span class="none">${T.noSkills}</span>`;
+    return true;
+  }
+
+  #pickAny(b) {
+    if (b.dataset.skill != null) this.#pickSkill(b.dataset.skill);
+    else this.#pick(b.dataset.app);
+  }
+
+  #pickSkill(name) {
+    const ta = this.$.text, [a, z] = this.slashAt || [0, 0];
+    ta.setRangeText(`/${name} `, a, z, "end");
+    this.$.mention.hidden = true;
+    this.$.mention.classList.remove("slash");
+    this.slashAt = null;
+    ta.focus();
+    this.#fit();
   }
 
   #pick(app) {
@@ -494,6 +539,7 @@ class ClaudeDock extends HTMLElement {
     const i = bs.findIndex((b) => b.classList.contains("on"));
     const j = (i + d + bs.length) % bs.length;
     bs.forEach((b, k) => b.classList.toggle("on", k === j));
+    bs[j].scrollIntoView({ block: "nearest" });
   }
 
   // 文の中のメンション（知っているアプリの名前で始まる「@〜」）．名前の直後に空白が無くてもよい（長い名前を先に当てる）
@@ -786,7 +832,7 @@ class ClaudeDock extends HTMLElement {
       if (e.key === "Escape") { e.preventDefault(); this.$.mention.hidden = true; return; }
       if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
         const b = this.$.mention.querySelector("button.on");
-        if (b) { e.preventDefault(); this.#pick(b.dataset.app); return; }
+        if (b) { e.preventDefault(); this.#pickAny(b); return; }
       }
     }
     if (e.key === "Enter" && !e.altKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); this.#sendInput(); return; }
