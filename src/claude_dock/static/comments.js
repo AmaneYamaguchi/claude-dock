@@ -322,7 +322,9 @@ class ClaudeComments extends HTMLElement {
       if (!r) continue;
       for (const b of r.getClientRects()) {
         if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) continue;
-        this.show(c.key, { range: r, focus: c.id });
+        // タスクに束ねたコメントの文字なら，そのタスクをその場に出す（番号を押したときと同じ．2026-12-17，residual-dof-autonomy の著者）
+        const t = this.#bundle()[c.id];
+        if (t) this.showTask(t.id, { range: r }); else this.show(c.key, { range: r, focus: c.id });
         return;
       }
     }
@@ -471,7 +473,7 @@ class ClaudeComments extends HTMLElement {
       m.style.left = `${x}px`; m.style.top = `${y}px`;
     }
     if (this.tpopTask) {  // その場のタスク：押した番号の下に（入らなければ上に）
-      const m = [...this.$.marks.children, ...this.$.cards.children].find((x) => x.dataset.task === this.tpopTask && !x.hidden);
+      const m = this.tpopRange || [...this.$.marks.children, ...this.$.cards.children].find((x) => x.dataset.task === this.tpopTask && !x.hidden);
       const r = m?.getBoundingClientRect(), p = this.$.tpop, w = p.offsetWidth || 360, h = p.offsetHeight || 200;
       if (r && (r.width || r.height)) {
         p.style.left = `${Math.min(Math.max(8, r.left), innerWidth - w - 8)}px`;
@@ -680,9 +682,10 @@ class ClaudeComments extends HTMLElement {
   }
 
   // ---- その場のタスク（番号を押したとき） ----
-  showTask(id) {
+  showTask(id, { range = null } = {}) {
     this.hide();
     this.tpopTask = id;
+    this.tpopRange = range;  // 文字を押して開いたとき：その文字の下に出す
     this.$.tpop.hidden = false;
     this.#renderTpop();
     this.place();
@@ -690,6 +693,7 @@ class ClaudeComments extends HTMLElement {
 
   hideTask() {
     this.tpopTask = null;
+    this.tpopRange = null;
     this.$.tpop.hidden = true;
   }
 
