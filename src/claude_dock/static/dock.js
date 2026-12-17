@@ -107,6 +107,10 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 .log .a blockquote p { margin: 2px 0; }
 .log .a code { background: #e5e7eb; border-radius: 3px; padding: 0 3px; font-size: 0.92em; }
 .log .a pre { background: #e5e7eb; padding: 6px; border-radius: 4px; overflow: auto; white-space: pre-wrap; }
+.log .a .codeblk { position: relative; }
+.log .a .codeblk .cpy { position: absolute; top: 4px; right: 4px; font-size: 11px; padding: 1px 8px; border: 1px solid #c4c4c4; border-radius: 6px; background: #fff; color: #374151; cursor: pointer; opacity: .85; }
+.log .a .codeblk .cpy:hover { opacity: 1; border-color: #9ca3af; }
+.log .a .codeblk .cpy.done { color: #15803d; border-color: #86efac; }
 .log .a table { border-collapse: collapse; font-size: 0.92em; margin: 4px 0; }
 .log .a td, .log .a th { border: 1px solid #d1d5db; padding: 2px 5px; vertical-align: top; }
 .log .t { color: var(--dock-muted); font-size: 12px; overflow-wrap: anywhere; }
@@ -178,6 +182,15 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
   :host([open]), :host([overlay][open]) { position: fixed; inset: auto 0 0 0; height: 70vh; width: auto; z-index: 20; border: 0; border-radius: 0;
     border-top: 2px solid #1f2328; box-shadow: 0 -4px 16px rgba(0,0,0,.15); background: var(--dock-bg); backdrop-filter: none; }
   :host([open]) .grip { display: none; }
+  .bar .x, .bar .rs { width: 44px; height: 40px; font-size: 22px; }  /* 指で押しやすく（2026-12-13） */
+  /* 吹き出しの横幅を揃え，はみ出させない．入力欄は 16px 以上にして，iPhone が触ったときに拡大しないように（2026-12-13） */
+  :host([open]) { touch-action: pan-y; }
+  .log { overflow-x: hidden; }
+  .log .u, .log .a, .log .other, .log .peer, .log .t { width: 100%; max-width: 100%; box-sizing: border-box; }
+  .log .row { width: 100%; } .log .row > :not(.av) { flex: 1; }
+  .log .a table { display: block; overflow-x: auto; max-width: 100%; }
+  .log .a pre { max-width: 100%; box-sizing: border-box; }
+  textarea, input, select { font-size: 16px !important; }
 }
 `;
 
@@ -193,8 +206,22 @@ const toolHint = (x) => { const v = x && (x.file_path || x.command || x.pattern 
 const escH = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 // http(s) の URL をリンクにする（ほかは文字のまま）．URL は ASCII のみ，末尾の句読点・閉じ括弧（対のないもの）は含めない
-const LINK = /\[([^\]\n]+)\]\((https?:\/\/[^\s()<>"]+)\)|(https?:\/\/[^\s<>"`*\x00-\x20\x7f-\uffff]*[^\s<>"'`*.,;:!?)\]}\x00-\x20\x7f-\uffff])/g;
-const aTag = (url, label) => `<a href="${escH(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+// [文字](/ページ) の形の同じサイトの中のリンクは，同じタブで開く
+const LINK = /\[([^\]\n]+)\]\((https?:\/\/[^\s()<>"]+|\/(?!\/)[^\s()<>"]*)\)|(https?:\/\/[^\s<>"`*\x00-\x20\x7f-\uffff]*[^\s<>"'`*.,;:!?)\]}\x00-\x20\x7f-\uffff])/g;
+const aTag = (url, label) => url.startsWith("/") ? `<a href="${escH(url)}">${label}</a>`
+  : `<a href="${escH(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+// 文字をクリップボードへ．http で開いた画面（Tailscale など）では clipboard API が使えないので，昔のやり方に落とす
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch { /* 下へ */ }
+  const ta = document.createElement("textarea");
+  ta.value = t; ta.setAttribute("readonly", ""); ta.style.cssText = "position:fixed;top:-1000px;opacity:0";
+  document.body.append(ta); ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  ta.remove();
+  return ok;
+}
+
 function linkify(t) {
   let h = "", last = 0;
   for (const m of t.matchAll(LINK)) {
@@ -220,7 +247,8 @@ export function md(text) {
     if (l.startsWith("```")) {
       const buf = [];
       for (i++; i < lines.length && !lines[i].startsWith("```"); i++) buf.push(lines[i]);
-      out.push(`<pre>${escH(buf.join("\n"))}</pre>`); i++; continue;
+      // コードの塊にはコピーのボタンを付ける（そのまま貼れるように．2026-12-09）
+      out.push(`<div class="codeblk"><button type="button" class="cpy" title="この塊をコピー">コピー</button><pre>${escH(buf.join("\n"))}</pre></div>`); i++; continue;
     }
     if (/^\s*\|/.test(l)) {
       const rows = [];
@@ -280,7 +308,7 @@ class ClaudeDock extends HTMLElement {
           <select class="mode" title="許可の確かめ方（Shift+Tab）"></select>
           <span class="grow"></span>
           <button class="rs" title="アプリを起動し直す（Claude の返事の最中なら終わってから）" aria-label="再起動">↻</button>
-          <button class="x" title="閉じる" aria-label="閉じる">×</button>
+          <button class="x" title="閉じる" aria-label="閉じる">−</button>
         </div>
         <div class="view" hidden><span>${T.viewing}</span><button class="copy" title="${T.copyTitle}">${T.copy}</button><button class="back">${T.back}</button></div>
         <div class="upd" hidden><span></span><button class="upd-ask">${T.updAsk}</button><button class="upd-later">${T.updLater}</button></div>
@@ -305,12 +333,23 @@ class ClaudeDock extends HTMLElement {
     this.$.text.addEventListener("input", () => this.#fit());
     this.$.log.addEventListener("click", (e) => {
       if (e.target.closest(".stop")) this.#post({ kind: "interrupt" });
+      const cb = e.target.closest(".cpy");
+      if (cb) copyText(cb.nextElementSibling?.textContent || "").then((ok) => {
+        cb.textContent = ok ? "コピーしました" : "コピーできません";
+        cb.classList.toggle("done", ok);
+        setTimeout(() => { cb.textContent = "コピー"; cb.classList.remove("done"); }, 1500);
+      });
       const tb = e.target.closest(".trace");
       if (tb) this.#trace(tb);
     });
     this.$.text.addEventListener("input", () => this.#suggest());
     this.$.text.addEventListener("click", () => this.#suggest());
     this.$.mention.addEventListener("mousedown", (e) => e.preventDefault());
+    // 「@」の候補は，入力欄と候補の外を押したら閉じる（2026-12-06，residual-dof-autonomy の著者）
+    document.addEventListener("click", (e) => {
+      const path = e.composedPath();
+      if (!this.$.mention.hidden && !path.includes(this.$.mention) && !path.includes(this.$.text)) { this.$.mention.hidden = true; this.mentionAt = null; }
+    }, true);
     this.$.mention.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) this.#pickAny(b); });
     this.$.neu.addEventListener("click", () => { this.#leaveView(); this.#post({ kind: "new" }); });  // 今の会話は「会話を選ぶ」から開ける
     this.$.copy.addEventListener("click", () => { const id = this.s.viewing; this.#leaveView(); this.#post({ kind: "copy", id }); });
