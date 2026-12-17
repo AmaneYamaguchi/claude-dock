@@ -24,25 +24,26 @@
 // 位置は CSS で外から変えられる（claude-comments { left: auto; right: 16px } など．既定は左下）
 
 const T = {
-  mode: "コメント", modeOn: "コメント中", modeTitle: "押してから，コメントを付けたい所を押す（Esc で抜ける）",
+  mode: "コメント", modeOn: "コメント中", modeTitle: "押してから，コメントを付けたい所を押す（Esc で抜ける）．Ctrl+Alt+M でも入る（文字を選んでいればそこに書く）",
   collect: (n) => `回収 ${n}`, collectTitle: "Claude にコメントを回収してもらう（回収待ちの数）",
-  ask: "コメントを回収して", sel: "選んだ文字にコメント",
+  ask: "コメントを回収して", sel: "選んだ文字にコメント（Ctrl+Alt+M）",
   newPh: "コメント（Enter で付ける．改行は Shift+Enter）", replyPh: "返事（Enter で送る）",
   states: { open: "未回収", review: "確認待ち", done: "済み" },
   done: "済みにする", reopen: "開き直す", edit: "直す", del: "消す", close: "閉じる", delAsk: "このコメントを消しますか？",
   fail: (s) => `書けませんでした（${s}）`, noDock: "Claude の欄が見つかりません",
   askName: "コメントに付ける名前を入れてください", guest: "共著者",
-  tasks: (n) => `タスク ${n}`, tasksTitle: "Claude がコメントを束ねたタスクの一覧（タスクシート）", sheet: "タスクシート",
+  tasks: (n) => `タスク ${n}`, tasksTitle: "Claude がコメントを束ねたタスクの一覧（タスクシート）", sheet: "タスクシート", task: "タスク", allTasks: "一覧へ",
   noTasks: "タスクはまだありません（「回収」で Claude がコメントをタスクに束ねます）", doneTasks: (n) => `済み ${n}`,
   taskStates: { open: "未対応", review: "確認待ち", done: "済み" }, question: "質問", bundled: (n) => `→ タスク ${n}`,
   point: "場所を指したコメント", check: "済みにする",
 };
 
 // コメントのアイコン（tat app の図のページの道具と同じ吹き出し．アプリ側のボタンにも使えるよう export する）
+const CHECK_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
 export const COMMENT_ICON = `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
 
 const STYLE = `
-:host { position: fixed; left: 16px; bottom: 16px; z-index: 15; font-family: system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif; font-size: 13px; color: #1f2328; }
+:host { position: fixed; left: 16px; bottom: 16px; z-index: 9;  /* 開いた Claude の欄（overlay は 10）より下に描く */ font-family: system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif; font-size: 13px; color: #1f2328; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 button { font: inherit; cursor: pointer; border: 1px solid #e2e2de; background: #fff; color: inherit; border-radius: 6px; padding: 4px 0; }
@@ -60,9 +61,18 @@ button:hover { background: #f0f0ec; }
 .pop { position: fixed; pointer-events: auto; width: min(360px, calc(100vw - 24px)); max-height: min(70vh, 560px); overflow: auto; background: #fff;
   border: 1px solid #d6d6d0; border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.18); padding: 8px; display: flex; flex-direction: column; gap: 8px; }
 .pop .head { display: flex; align-items: center; gap: 6px; color: #6b7280; font-size: 12px; }
+/* 閉じられる欄は，右上に閉じるボタン「−」をいつも出す（見出しを欄の上に貼り付ける）．2026-12-06，residual-dof-autonomy の著者 */
+.pop .head, .sheet .head { position: sticky; top: -8px; z-index: 1; background: #fff; margin: -8px -8px 0; padding: 8px 8px 4px; }
+button.x { flex: none; width: 26px !important; height: 24px; padding: 0 !important; font-size: 16px !important; line-height: 1; }
+/* タスクを済みにするボタン：緑の枠のチェック */
+button.ok { flex: none; width: 26px; height: 24px; padding: 0; border: 1.5px solid #2fa84f; color: #1d7a36; background: #f1fbf3; display: inline-flex; align-items: center; justify-content: center; }
+button.ok:hover { background: #dcf3e1; }
+button.ok svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.task .tt .ok { margin-left: auto; }
 .pop .head span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pop .head button { width: 4.5em; font-size: 12px; padding: 2px 0; }
 .c { border: 1px solid #e5e7eb; border-radius: 8px; padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; }
+.c.focus { border-color: #d97757; box-shadow: 0 0 0 2px rgba(217, 119, 87, .25); }
 .c.done { opacity: .6; }
 .q { color: #6b7280; font-size: 12px; cursor: pointer; }
 .q:hover { text-decoration: underline; }
@@ -81,6 +91,10 @@ textarea { width: 100%; font: inherit; resize: none; min-height: 2.6em; padding:
 .err { color: #b91c1c; font-size: 12px; }
 .tools .tasksbtn.has { border-color: #7c3aed; color: #6d28d9; }
 .badge.bundled { border-color: #a78bfa; background: #f5f3ff; color: #6d28d9; }
+/* 束ねた文字の横（文書の脇）に出すタスクの番号 */
+.mark { position: fixed; pointer-events: auto; height: 18px; padding: 0 6px; border-radius: 9px; font-size: 11px; font-weight: 700; line-height: 18px;
+  border: none; color: #fff; background: #6d28d9; cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+.mark.review { background: #3b82f6; }
 /* 場所を指したコメントのピン */
 .pin { position: fixed; pointer-events: auto; width: 18px; height: 18px; margin: -9px 0 0 -9px; padding: 0; border-radius: 50%;
   border: 2px solid #fff; background: #f59e0b; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
@@ -104,6 +118,12 @@ textarea { width: 100%; font: inherit; resize: none; min-height: 2.6em; padding:
 .task .refs a:hover { text-decoration: underline; }
 .donebox summary { cursor: pointer; color: #6b7280; font-size: 12px; }
 .empty { color: #6b7280; font-size: 12px; }
+/* 番号（#N）を押して，その場に出す1つのタスク（2026-12-17，residual-dof-autonomy の著者） */
+.tpop { position: fixed; pointer-events: auto; width: min(360px, calc(100vw - 24px)); max-height: min(60vh, 480px); overflow: auto; background: #fff;
+  border: 1px solid #d6d6d0; border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.18); padding: 8px; display: flex; flex-direction: column; gap: 8px; z-index: 1; }
+.tpop .head { position: sticky; top: -8px; z-index: 1; background: #fff; margin: -8px -8px 0; padding: 8px 8px 4px; display: flex; align-items: center; gap: 6px; color: #6b7280; font-size: 12px; }
+.tpop .head span { flex: 1; }
+.tpop .head button.all { width: auto; font-size: 12px; padding: 2px 8px; }
 /* タスクの札（tasks="cards"） */
 .card { position: fixed; pointer-events: auto; max-width: 240px; padding: 4px 8px; border-radius: 8px; font-size: 12px; text-align: left; line-height: 1.4;
   border: 1px solid #c4b5fd; border-left: 4px solid #f59e0b; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.18); display: flex; gap: 6px; align-items: baseline; }
@@ -115,6 +135,7 @@ textarea { width: 100%; font: inherit; resize: none; min-height: 2.6em; padding:
 const DOC_CSS = `
 ::highlight(claude-comment) { background: rgba(250, 204, 21, .45); }
 ::highlight(claude-comment-review) { background: rgba(96, 165, 250, .35); }
+::highlight(claude-comment-replied) { background: rgba(167, 139, 250, .38); }
 ::highlight(claude-comment-flash) { background: rgba(217, 119, 87, .55); }
 html[data-claude-comment-mode] [data-comment-key] { cursor: crosshair; }
 html[data-claude-comment-mode] [data-comment-key]:hover { outline: 2px dashed #d97757; outline-offset: 2px; }
@@ -155,13 +176,17 @@ class ClaudeComments extends HTMLElement {
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${STYLE}</style>
       <div class="tools"><button class="mode" title="${T.modeTitle}">${COMMENT_ICON}<span>${T.mode}</span></button><button class="tasksbtn" title="${T.tasksTitle}">${T.tasks(0)}</button><button class="collect" title="${T.collectTitle}">${T.collect(0)}</button></div>
-      <div class="layer"><button class="selbtn" hidden title="${T.sel}" aria-label="${T.sel}">${COMMENT_ICON}</button><div class="pins"></div><div class="badges"></div><div class="cards"></div><div class="pop" hidden></div><div class="sheet" hidden></div></div>`;
+      <div class="layer"><button class="selbtn" hidden title="${T.sel}" aria-label="${T.sel}">${COMMENT_ICON}</button><div class="pins"></div><div class="badges"></div><div class="marks"></div><div class="cards"></div><div class="pop" hidden></div><div class="sheet" hidden></div><div class="tpop" hidden></div></div>`;
     const q = (s) => root.querySelector(s);
     this.$ = { mode: q(".mode"), collect: q(".collect"), sel: q(".selbtn"), badges: q(".badges"), pop: q(".pop"),
-      pins: q(".pins"), cards: q(".cards"), sheet: q(".sheet"), tasksbtn: q(".tasksbtn") };
+      pins: q(".pins"), marks: q(".marks"), cards: q(".cards"), sheet: q(".sheet"), tpop: q(".tpop"), tasksbtn: q(".tasksbtn") };
     this.$.tasksbtn.addEventListener("click", () => this.toggleSheet());
     this.$.pins.addEventListener("click", (e) => { const b = e.target.closest(".pin"); if (b) this.show(b.dataset.key); });
-    this.$.cards.addEventListener("click", (e) => { const b = e.target.closest(".card"); if (b) this.toggleSheet(true, b.dataset.task); });
+    this.$.cards.addEventListener("click", (e) => { const b = e.target.closest(".card"); if (b) this.showTask(b.dataset.task); });
+    this.$.marks.addEventListener("click", (e) => { const b = e.target.closest(".mark"); if (b) this.showTask(b.dataset.task); });
+    this.$.tpop.addEventListener("click", (e) => this.#tpopClick(e));
+    this.$.tpop.addEventListener("keydown", (e) => this.#popKey(e));
+    this.$.tpop.addEventListener("input", (e) => { if (e.target.tagName === "TEXTAREA") this.#grow(e.target); });
     this.$.sheet.addEventListener("click", (e) => this.#sheetClick(e));
     this.$.sheet.addEventListener("keydown", (e) => this.#popKey(e));
     this.$.sheet.addEventListener("input", (e) => { if (e.target.tagName === "TEXTAREA") this.#grow(e.target); });
@@ -187,8 +212,16 @@ class ClaudeComments extends HTMLElement {
       doc.head.appendChild(st);
     }
     this.onSel = () => this.#selection();
-    this.onDown = (e) => this.#modeClick(e);
-    this.onKey = (e) => { if (e.key === "Escape") { if (this.mode) this.setMode(false); else this.hide(); } };
+    this.onDown = (e) => { this.#outsideTask(e); this.#outsideClick(e); this.#modeClick(e); this.#quoteClick(e); };
+    this.onKey = (e) => {
+      if (e.key === "Escape") { if (this.mode) this.setMode(false); else { this.hide(); this.hideTask(); } }
+      // Ctrl+Alt+M：選んだ文字があればそこにコメントを書く．無ければ「コメント」の札（押した所に書く）を入れる・外す．2026-12-07，residual-dof-autonomy の著者
+      if (e.ctrlKey && e.altKey && !e.shiftKey && !e.metaKey && e.code === "KeyM") {
+        e.preventDefault();
+        this.#selection();
+        if (this.sel) this.compose(this.sel); else this.setMode(!this.mode);
+      }
+    };
     this.onMove = () => { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.place(); }); };
     doc.addEventListener("selectionchange", this.onSel);
     doc.addEventListener("select", this.onSel, true);  // textarea・input の中の選択
@@ -263,6 +296,38 @@ class ClaudeComments extends HTMLElement {
     this.ownerDocument.documentElement.toggleAttribute("data-claude-comment-mode", on);
   }
 
+  // 欄の外を押したら欄を閉じる（書きかけの新しいコメントがあるときは閉じない）．2026-12-06，residual-dof-autonomy の著者
+  // タスクシートも同じ（返事を書きかけのときは閉じない）．2026-12-06，著者「タスクシートなども関係ないところを押したら閉じる」
+  #outsideClick(e) {
+    if (this.mode || e.composedPath().includes(this)) return;
+    if (this.openKey && !this.$.pop.querySelector("textarea.new")?.value.trim()) this.hide();
+    if (!this.$.sheet.hidden && ![...this.$.sheet.querySelectorAll("textarea")].some((x) => x.value.trim())) this.toggleSheet(false);
+  }
+
+  // その場のタスクは，その外（番号の印を除く）を押したら閉じる．書きかけがあれば閉じない
+  #outsideTask(e) {
+    if (!this.tpopTask) return;
+    const path = e.composedPath();
+    if (path.includes(this.$.tpop) || path.includes(this.$.marks) || path.includes(this.$.cards)) return;
+    if (![...this.$.tpop.querySelectorAll("textarea")].some((x) => x.value.trim())) this.hideTask();
+  }
+
+  // 色の付いた文字（コメントの印）を押したら，そのコメントのカードをその場に開く．2026-12-07，residual-dof-autonomy の著者
+  #quoteClick(e) {
+    if (this.mode || e.composedPath().includes(this)) return;
+    const sel = this.ownerDocument.getSelection?.();
+    if (sel && !sel.isCollapsed) return;  // 文字を選んだだけのとき
+    for (const c of this.#active()) {
+      const r = this.#range(c);
+      if (!r) continue;
+      for (const b of r.getClientRects()) {
+        if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) continue;
+        this.show(c.key, { range: r, focus: c.id });
+        return;
+      }
+    }
+  }
+
   #modeClick(e) {
     if (!this.mode || e.composedPath().includes(this)) return;
     const el = e.target.closest?.("[data-comment-key]");
@@ -313,7 +378,8 @@ class ClaudeComments extends HTMLElement {
   compose(draft) {
     this.draft = draft;
     this.$.sel.hidden = true;
-    this.show(draft.key);
+    // 文字を選んで書くときは，入力欄をその文字のそばに出す（2026-12-07，residual-dof-autonomy の著者）
+    this.show(draft.key, { range: draft.quote ? this.#range(draft) : null });
   }
 
   // ---- 見せる ----
@@ -342,7 +408,10 @@ class ClaudeComments extends HTMLElement {
     this.dispatchEvent(new CustomEvent("claude-comments-change", {
       detail: { items: this.items, comments: this.#comments(), tasks: this.#tasks(), pending: n, open: open.length } }));
     const by = {};
-    for (const c of this.#active()) if (!c.pos && !(cards && bundle[c.id])) (by[c.key] ??= []).push(c);  // 場所を指したものはピンで出す
+    // 文字を選んで付け，タスクに束ねたコメントは，その文字の横（文書の脇）にタスクの番号を出す
+    const marked = cards ? [] : this.#active().filter((c) => !c.pos && c.quote && bundle[c.id]);
+    const markedIds = new Set(marked.map((c) => c.id));
+    for (const c of this.#active()) if (!c.pos && !(cards && bundle[c.id]) && !markedIds.has(c.id)) (by[c.key] ??= []).push(c);  // 場所を指したものはピンで出す
     this.$.badges.innerHTML = Object.entries(by).map(([k, cs]) => {
       const tied = cs.every((c) => bundle[c.id]);
       return `<button class="badge${tied ? " bundled" : cs.every((c) => c.state === "review") ? " review" : ""}" data-key="${escH(k)}" title="${escH(cs[0].text.slice(0, 60))}">${
@@ -350,12 +419,15 @@ class ClaudeComments extends HTMLElement {
     }).join("");
     this.$.pins.innerHTML = this.#active().filter((c) => c.pos && !(cards && bundle[c.id])).map((c) =>
       `<button class="pin ${bundle[c.id] ? "bundled" : c.state}" data-key="${escH(c.key)}" data-id="${escH(c.id)}" title="${escH(c.text.slice(0, 60))}"></button>`).join("");
+    this.$.marks.innerHTML = marked.map((c) => { const t = bundle[c.id];
+      return `<button class="mark ${t.state}" data-id="${escH(c.id)}" data-task="${escH(t.id)}" title="${escH(t.text.slice(0, 80))}">#${t.no}</button>`; }).join("");
     this.$.cards.innerHTML = cards ? open.map((t) =>
       `<button class="card ${t.state}" data-task="${escH(t.id)}" title="${escH(t.text)}"><span class="no">#${t.no}</span><span>${escH(t.text.length > 60 ? t.text.slice(0, 60) + "…" : t.text)}</span></button>`).join("") : "";
     this.#highlight();
     this.place();
     if (this.openKey) this.#renderPop();
     if (!this.$.sheet.hidden) this.#renderSheet();
+    if (this.tpopTask) this.#renderTpop();
   }
 
   // 札と欄を，所の今の位置に置き直す（スクロール・大きさの変化のたび）
@@ -379,6 +451,33 @@ class ClaudeComments extends HTMLElement {
       k.hidden = !a || a.y < 0 || a.y > innerHeight;
       if (!k.hidden) { k.style.left = `${Math.min(a.x + (c.pos ? 12 : -200), innerWidth - 250)}px`; k.style.top = `${Math.max(2, a.y - 10)}px`; }
     }
+    // タスクの番号：束ねた文字の高さで，文書（所の要素）の左脇に．重なれば下へずらす
+    const ms = [...this.$.marks.children].map((m) => {
+      const c = this.items.find((x) => x.id === m.dataset.id);
+      const er = c && this.#el(c.key)?.getBoundingClientRect();
+      // 本文が直って文字が見つからないときは，所の頭の高さに
+      const r = (c && this.#range(c)?.getClientRects()[0]) || (er && (er.width || er.height) ? { top: er.top, bottom: er.top + 18 } : null);
+      return { m, r, er };
+    }).sort((a, b) => (a.r?.top ?? 1e9) - (b.r?.top ?? 1e9));
+    const last = {};
+    for (const { m, r, er } of ms) {
+      m.hidden = !r || !er || r.bottom < 0 || r.top > innerHeight;
+      if (m.hidden) continue;
+      // 左脇に（右は Claude の欄とかぶる．2026-12-07）．左に入らなければ右脇
+      const w = m.offsetWidth || 28, left = er.left - w - 8 >= 2;
+      const x = left ? er.left - w - 8 : Math.min(er.right + 8, innerWidth - w - 4), side = left ? "l" : "r";
+      const y = Math.max(r.top, (last[side] ?? -1e9) + 20);
+      last[side] = y;
+      m.style.left = `${x}px`; m.style.top = `${y}px`;
+    }
+    if (this.tpopTask) {  // その場のタスク：押した番号の下に（入らなければ上に）
+      const m = [...this.$.marks.children, ...this.$.cards.children].find((x) => x.dataset.task === this.tpopTask && !x.hidden);
+      const r = m?.getBoundingClientRect(), p = this.$.tpop, w = p.offsetWidth || 360, h = p.offsetHeight || 200;
+      if (r && (r.width || r.height)) {
+        p.style.left = `${Math.min(Math.max(8, r.left), innerWidth - w - 8)}px`;
+        p.style.top = `${r.bottom + 6 + h <= innerHeight - 8 ? r.bottom + 6 : Math.max(8, r.top - h - 6)}px`;
+      }
+    }
     for (const b of this.$.badges.children) {
       const el = this.#el(b.dataset.key);
       const r = el?.getBoundingClientRect();
@@ -386,23 +485,38 @@ class ClaudeComments extends HTMLElement {
       if (!b.hidden) { b.style.left = `${Math.min(r.right - 12, innerWidth - 30)}px`; b.style.top = `${Math.max(2, r.top - 10)}px`; }
     }
     if (this.openKey) {
-      const r = this.#el(this.openKey)?.getBoundingClientRect();
+      const el = this.#el(this.openKey), rr = (this.openRange || el)?.getBoundingClientRect();  // 印を押して開いたときは，その文字のそばに
+      const r = rr && (rr.width || rr.height) ? rr : null;
+      if (!r && this.openHad) { this.hide(); return; }  // 開いた所が消えた（閉じた欄の中など）：欄も閉じる
       const p = this.$.pop, w = p.offsetWidth || 360, h = p.offsetHeight || 200;
-      const x = r ? Math.min(Math.max(8, r.right - w), innerWidth - w - 8) : 8;
-      const below = r ? r.bottom + 6 : 8;
+      let x = r ? Math.min(Math.max(8, r.right - w), innerWidth - w - 8) : 8;
+      const below = r ? r.bottom + 6 : 8, above = r ? r.top - h - 6 : -1;
+      let y = below + h <= innerHeight - 8 ? below : above >= 8 ? above : null;
+      if (y === null && r) {  // 上下に入らない（縦に長い所）：所の横に置いて，所に重ねない
+        if (r.left - w - 8 >= 8) x = r.left - w - 8;
+        else if (r.right + w + 8 <= innerWidth - 8) x = r.right + 8;
+        y = Math.min(Math.max(8, r.top), Math.max(8, innerHeight - h - 8));
+      }
       p.style.left = `${x}px`;
-      p.style.top = `${below + h > innerHeight - 8 ? Math.max(8, (r ? r.top : innerHeight) - h - 6) : below}px`;
+      p.style.top = `${y ?? Math.max(8, innerHeight - h - 8)}px`;
     }
   }
 
   #highlight() {
     if (!globalThis.CSS?.highlights || typeof Highlight === "undefined") return;
-    const open = [], review = [];
+    // 黄＝まだ，青＝Claude が応えて確認待ち（コメントかその束ねたタスク），紫＝Claude の返事の後に人が書き足した
+    const open = [], replied = [], review = [];
+    const bundle = this.#bundle();
     for (const c of this.#active()) {
       const r = this.#range(c);
-      if (r) (c.state === "review" ? review : open).push(r);
+      if (!r) continue;
+      const t = bundle[c.id];  // 束ねたタスク
+      if (c.state === "review" || t?.state === "review") review.push(r);
+      else if ([...(c.replies || []), ...(t?.replies || [])].some((x) => x.by?.kind === "claude")) replied.push(r);
+      else open.push(r);
     }
     CSS.highlights.set("claude-comment", new Highlight(...open));
+    CSS.highlights.set("claude-comment-replied", new Highlight(...replied));
     CSS.highlights.set("claude-comment-review", new Highlight(...review));
   }
 
@@ -425,23 +539,31 @@ class ClaudeComments extends HTMLElement {
     return null;
   }
 
-  show(key) {
+  show(key, { range = null, focus = null } = {}) {
     this.openKey = key;
+    this.openRange = range;    // 印の文字を押して開いたとき：カードをその文字のそばに置く
+    this.focusComment = focus; // そのとき押したコメント（目立たせて見える所へ）
+    this.openHad = !!this.#el(key);
     this.$.pop.hidden = false;
     this.#renderPop();
     this.place();
+    const card = focus && this.$.pop.querySelector(`.c[data-id="${CSS.escape(focus)}"]`);
+    if (card) { card.scrollIntoView({ block: "nearest" }); return; }
     this.$.pop.querySelector("textarea.new, textarea")?.focus();
   }
 
   hide() {
     this.openKey = null;
+    this.openRange = null;
+    this.focusComment = null;
     this.draft = null;
     this.$.pop.hidden = true;
   }
 
   #renderPop() {
     const key = this.openKey;
-    const cs = this.#comments().filter((c) => c.key === key), bundle = this.#bundle();
+    // 文字のそばに開いたとき（印を押した・文字を選んで書く）は，その一件だけを出す（同じ所のほかのコメントは並べない）．2026-12-07
+    const cs = this.#comments().filter((c) => c.key === key && (!this.openRange || c.id === this.focusComment)), bundle = this.#bundle();
     const mine = (by) => this.me && by.kind !== "claude" && by.name === this.me.name;
     const msg = (by, t, text, edit) => `<div class="m"><span class="by${by.kind === "claude" ? " claude" : ""}">${escH(by.name)}</span><span class="t">${fmt(t)}</span>${
       mine(by) ? `<span class="mine"><button data-a="edit" data-i="${edit}">${T.edit}</button>${edit === "" ? `<button data-a="del">${T.del}</button>` : ""}</span>` : ""}<br>${escH(text)}</div>`;
@@ -450,8 +572,8 @@ class ClaudeComments extends HTMLElement {
     const fresh = this.$.pop.querySelector("textarea.new")?.value || "";  // 書きかけは描き直しても残す
     const replies = Object.fromEntries([...this.$.pop.querySelectorAll("textarea.reply")].map((x) => [x.closest(".c").dataset.id, x.value]));
     const label = this.#el(key)?.dataset.commentLabel || key;
-    this.$.pop.innerHTML = `<div class="head"><span>${escH(label)}</span><button data-a="close">${T.close}</button></div>${draft}` + cs.map((c) => `
-      <div class="c ${c.state}" data-id="${escH(c.id)}">
+    this.$.pop.innerHTML = `<div class="head"><span>${escH(label)}</span><button class="x" data-a="close" title="${T.close}" aria-label="${T.close}">−</button></div>${draft}` + cs.map((c) => `
+      <div class="c ${c.state}${c.id === this.focusComment ? " focus" : ""}" data-id="${escH(c.id)}">
         ${c.quote ? `<div class="q" data-a="flash">「${escH(c.quote.length > 80 ? c.quote.slice(0, 80) + "…" : c.quote)}」</div>` : ""}
         ${msg(c.by, c.t, c.text, "")}
         ${c.replies.map((r, i) => `<div class="r">${msg(r.by, r.t, r.text, String(i))}</div>`).join("")}
@@ -509,8 +631,10 @@ class ClaudeComments extends HTMLElement {
     } else if (ta.classList.contains("fix")) {
       const i = ta.dataset.i;
       await this.op({ op: "edit", id, text, ...(i === "" ? {} : { i: +i }) });
-    } else {
-      await this.op({ op: "reply", id, text });
+    } else {  // 送ったら欄を空にする（描き直しても書きかけとして戻さない）．送れなかったら戻す．2026-12-06
+      const was = ta.value;
+      ta.value = "";
+      if (!(await this.op({ op: "reply", id, text }))) { ta.value = was; ta.disabled = false; }
     }
   }
 
@@ -529,28 +653,68 @@ class ClaudeComments extends HTMLElement {
     this.#bundle();
     const drafts = Object.fromEntries([...this.$.sheet.querySelectorAll("textarea.reply")].map((x) => [x.closest(".task").dataset.id, x.value]));
     const wasOpen = this.$.sheet.querySelector(".donebox")?.open;
-    const mine = (by) => this.me && by.kind !== "claude" && by.name === this.me.name;
-    const msg = (by, t, text) => `<div class="m"><span class="by${by.kind === "claude" ? " claude" : ""}">${escH(by.name)}</span><span class="t">${fmt(t)}</span>${mine(by) ? "" : ""}<br>${escH(text)}</div>`;
+    const one = (t) => this.#taskHtml(t, byId);
+    const live = tasks.filter((t) => t.state !== "done"), done = tasks.filter((t) => t.state === "done");
+    this.$.sheet.innerHTML = `<div class="head"><span>${T.sheet}（${live.length}）</span><button class="x" data-a="sheetclose" title="${T.close}" aria-label="${T.close}">−</button></div>`
+      + (live.length ? live.map(one).join("") : `<div class="empty">${T.noTasks}</div>`)
+      + (done.length ? `<details class="donebox"${wasOpen ? " open" : ""}><summary>${T.doneTasks(done.length)}</summary>${done.map(one).join("")}</details>` : "");
+    for (const x of this.$.sheet.querySelectorAll("textarea.reply")) x.value = drafts[x.closest(".task").dataset.id] || "";
+  }
+
+  // 1つのタスク（シートとその場の欄で同じ形）
+  #taskHtml(t, byId) {
+    const msg = (by, tm, text) => `<div class="m"><span class="by${by.kind === "claude" ? " claude" : ""}">${escH(by.name)}</span><span class="t">${fmt(tm)}</span><br>${escH(text)}</div>`;
     const refLabel = (c) => {
       const label = this.#el(c.key)?.dataset.commentLabel || c.key;
       return `${label}：${c.quote ? `「${c.quote.slice(0, 30)}」` : c.pos ? T.point : ""} ${c.text.slice(0, 40)}`;
     };
-    const one = (t) => {
-      const q = t.text.startsWith("質問：");
-      return `<div class="task ${t.state}${t.id === this.focusTask ? " focus" : ""}" data-id="${escH(t.id)}">
-        <div class="tt" data-a="flash"><span class="no">#${t.no}</span><span class="tx">${q ? `<span class="qmark">${T.question}</span>${escH(t.text.slice(3))}` : escH(t.text)}</span></div>
+    const q = t.text.startsWith("質問：");
+    return `<div class="task ${t.state}${t.id === this.focusTask ? " focus" : ""}" data-id="${escH(t.id)}">
+        <div class="tt" data-a="flash"><span class="no">#${t.no}</span><span class="tx">${q ? `<span class="qmark">${T.question}</span>${escH(t.text.slice(3))}` : escH(t.text)}</span>${t.state === "done" ? "" : `<button class="ok" data-a="done" title="${T.check}" aria-label="${T.check}">${CHECK_ICON}</button>`}</div>
         ${t.note ? `<div class="note">${escH(t.note)}</div>` : ""}
         <div class="refs">${(t.refs || []).map((r) => byId[r]).filter(Boolean).map((c) => `<a data-a="ref" data-ref="${escH(c.id)}" title="${escH(c.text)}">${escH(refLabel(c))}</a>`).join("")}</div>
         ${t.replies.map((r) => `<div class="r">${msg(r.by, r.t, r.text)}</div>`).join("")}
-        <div class="row"><span class="st">${T.taskStates[t.state]}</span>${t.state === "done" ? `<button data-a="open">${T.reopen}</button>` : `<button data-a="done">${T.check}</button>`}</div>
+        <div class="row"><span class="st">${T.taskStates[t.state]}</span>${t.state === "done" ? `<button data-a="open">${T.reopen}</button>` : ""}</div>
         ${t.state === "done" ? "" : `<textarea class="reply" placeholder="${T.replyPh}"></textarea>`}
       </div>`;
-    };
-    const live = tasks.filter((t) => t.state !== "done"), done = tasks.filter((t) => t.state === "done");
-    this.$.sheet.innerHTML = `<div class="head"><span>${T.sheet}（${live.length}）</span><button data-a="sheetclose">${T.close}</button></div>`
-      + (live.length ? live.map(one).join("") : `<div class="empty">${T.noTasks}</div>`)
-      + (done.length ? `<details class="donebox"${wasOpen ? " open" : ""}><summary>${T.doneTasks(done.length)}</summary>${done.map(one).join("")}</details>` : "");
-    for (const x of this.$.sheet.querySelectorAll("textarea.reply")) x.value = drafts[x.closest(".task").dataset.id] || "";
+  }
+
+  // ---- その場のタスク（番号を押したとき） ----
+  showTask(id) {
+    this.hide();
+    this.tpopTask = id;
+    this.$.tpop.hidden = false;
+    this.#renderTpop();
+    this.place();
+  }
+
+  hideTask() {
+    this.tpopTask = null;
+    this.$.tpop.hidden = true;
+  }
+
+  #renderTpop() {
+    const t = this.#tasks().find((x) => x.id === this.tpopTask);
+    if (!t) return this.hideTask();
+    this.#bundle();
+    const byId = Object.fromEntries(this.items.map((x) => [x.id, x]));
+    const draft = this.$.tpop.querySelector("textarea.reply")?.value || "";
+    this.$.tpop.innerHTML = `<div class="head"><span>${T.task}</span><button class="all" data-a="all">${T.allTasks}</button><button class="x" data-a="tpclose" title="${T.close}" aria-label="${T.close}">−</button></div>`
+      + this.#taskHtml(t, byId).replace(' focus"', '"');
+    const ta = this.$.tpop.querySelector("textarea.reply");
+    if (ta) ta.value = draft;
+  }
+
+  async #tpopClick(e) {
+    const b = e.target.closest("[data-a]");
+    if (!b) return;
+    const a = b.dataset.a, id = this.tpopTask;
+    if (a === "tpclose") return this.hideTask();
+    if (a === "all") { this.hideTask(); return this.toggleSheet(true, id); }
+    if (a === "done") { const r = await this.op({ op: "state", id, state: "done" }); if (r) this.hideTask(); return r; }
+    if (a === "open") return this.op({ op: "state", id, state: "open" });
+    if (a === "flash") return this.#flashTask(id);
+    if (a === "ref") return this.#flashComments([b.dataset.ref]);
   }
 
   async #sheetClick(e) {
