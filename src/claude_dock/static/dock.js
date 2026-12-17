@@ -39,7 +39,7 @@ const T = {
   answered: { allow: "許可した", always: "いつも許可にした", deny: "断った" },
   peerOut: (a) => `→ 「${a}」に頼んだこと`, peerIn: (a) => `← 「${a}」からの頼み`, peerBack: (a) => `← 「${a}」からの結果`,
   noApps: "話しかけられるほかのアプリが動いていません", noMatch: "その名前のアプリはありません",
-  noSkills: "その名前のスキル・コマンドはありません", moreSkills: (n) => `ほか ${n} 件（続けて打つと絞り込めます）`, scope: { project: "この作業場所", user: "利用者", plugin: "プラグイン" },
+  noSkills: "その名前のスキル・コマンドはありません", scope: { project: "この作業場所", user: "利用者", plugin: "プラグイン" },
   selfMark: "（この欄）", selfTitle: "この欄の Claude に送る（ふつうに送るのと同じ）",
   peerInUser: (a) => `← 「${a}」の欄から（利用者）`, trace: "経過", traceTitle: "相手のアプリの Claude がこの件でしたこと（発言と使った道具）を見る",
   traceNone: "経過は見つかりませんでした（相手の会話が切り替わったか，まだ終わっていません）", traceLoading: "読み込んでいます…",
@@ -132,10 +132,13 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
   border-color: color-mix(in srgb, var(--c) 45%, white); color: color-mix(in srgb, var(--c) 75%, black); }
 .mention button.on { outline: 2px solid var(--c); }
 .mention .none { color: var(--dock-muted); font-size: 12px; }
-.mention.slash { flex-direction: column; flex-wrap: nowrap; max-height: 13.5em; overflow-y: auto; gap: 1px; }
-.mention.slash .more { color: var(--dock-muted); font-size: 11.5px; padding: 2px 8px; }
-.mention.slash button { display: block; width: 100%; text-align: left; border-radius: 6px; padding: 3px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mention.slash button .d { color: var(--dock-muted); margin-left: 8px; font-size: 11.5px; }
+.mention.slash { flex-direction: column; flex-wrap: nowrap; max-height: 15em; overflow-y: auto; gap: 0; margin: 0 8px; padding: 4px 0;
+  border: 1px solid var(--dock-line); border-radius: 8px; background: var(--dock-bg); box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+.mention.slash button { flex: none; display: flex; align-items: baseline; gap: 10px; width: 100%; text-align: left; border: 0; border-radius: 0; outline: 0;
+  padding: 3px 10px; background: none; font-size: 12.5px; white-space: nowrap; overflow: hidden; cursor: pointer; }
+.mention.slash button.on { outline: 0; background: color-mix(in srgb, var(--dock-accent) 14%, white); }
+.mention.slash button .n { flex: none; color: var(--dock-fg); font-weight: 600; }
+.mention.slash button .d { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dock-muted); font-size: 11.5px; }
 /* ほかのアプリとのやりとり（→ 頼んだこと，← 頼まれたこと・結果） */
 .log .peer { border: 1px solid #c4b5fd; background: #f5f3ff; border-radius: 8px; padding: 6px 10px; font-size: 13px; overflow-wrap: anywhere; line-height: 1.5; }
 .log .peer.out { align-self: flex-end; max-width: 92%; border-color: #a5b4fc; background: #eef2ff; }
@@ -178,8 +181,7 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 
 // メンション：「@」の前が文の先頭・空白・英数字以外（日本語の直後でもよい．メールアドレスの「@」は除く）
 const MENTION_AT = /(?:^|[^A-Za-z0-9._%+-])@([^\s@]*)$/;
-const SLASH_AT = /^\s*\/([^\s\/]*)$/;
-const SLASH_MAX = 6;  // 「/」の候補は 6 件まで（続けて打つと絞り込む）  // 入力欄の頭の「/名前」（スキル・コマンド）
+const SLASH_AT = /^\s*\/([^\s\/]*)$/;  // 入力欄の頭の「/名前」（スキル・コマンド）
 const MENTION_ALL = /(?:^|[^A-Za-z0-9._%+-])@([^\s@]+)/g;
 // アプリの名前から色相（同じアプリはいつも同じ色）
 const hue = (name) => [...String(name)].reduce((h, c) => (h * 31 + c.codePointAt(0)) % 360, 7);
@@ -501,17 +503,16 @@ class ClaudeDock extends HTMLElement {
     this.slashAt = [before.length - m[1].length - 1, before.length];
     this.mentionAt = null;
     const q = m[1].toLowerCase(), xs = this.skills || [];
-    const recent = this.#store("slashRecent") || [];  // 最近使ったものを先に
-    const rank = (x) => { const i = recent.indexOf(x.name); return i < 0 ? recent.length : i; };
-    const byRecent = (a) => [...a].sort((x, y) => rank(x) - rank(y));
-    const all = [...byRecent(xs.filter((x) => x.name.toLowerCase().startsWith(q))), ...byRecent(xs.filter((x) => !x.name.toLowerCase().startsWith(q) && x.name.toLowerCase().includes(q)))];
-    const hits = all.slice(0, SLASH_MAX);
+    // 並び：よく使うもの → 作業場所・利用者・プラグインの順 → 名前の順．名前の頭が合うものを，含むものより先に
+    const used = this.#store("slashUse") || {}, sc = { project: 0, user: 1, plugin: 2 };
+    const order = (a) => [...a].sort((x, y) => (used[y.name] || 0) - (used[x.name] || 0) || (sc[x.scope] ?? 3) - (sc[y.scope] ?? 3) || x.name.localeCompare(y.name));
+    const hits = [...order(xs.filter((x) => x.name.toLowerCase().startsWith(q))), ...order(xs.filter((x) => !x.name.toLowerCase().startsWith(q) && x.name.toLowerCase().includes(q)))];
     box.classList.add("slash");
     box.hidden = false;
     box.innerHTML = hits.length
-      ? hits.map((x, i) => `<button data-skill="${escH(x.name)}" class="${i ? "" : "on"}" style="--c:var(--dock-accent)" title="${escH(`${x.description}（${T.scope[x.scope] || x.scope}）`)}">/${escH(x.name)}<span class="d">${escH(x.description)}</span></button>`).join("")
+      ? hits.map((x, i) => `<button data-skill="${escH(x.name)}" class="${i ? "" : "on"}" title="${escH(`${x.description}（${T.scope[x.scope] || x.scope}）`)}"><span class="n">/${escH(x.name)}</span><span class="d">${escH(x.description)}</span></button>`).join("")
       : `<span class="none">${T.noSkills}</span>`;
-    if (all.length > hits.length) box.insertAdjacentHTML("beforeend", `<span class="more">${T.moreSkills(all.length - hits.length)}</span>`);
+    box.scrollTop = 0;
     return true;
   }
 
@@ -522,7 +523,9 @@ class ClaudeDock extends HTMLElement {
 
   #pickSkill(name) {
     const ta = this.$.text, [a, z] = this.slashAt || [0, 0];
-    this.#store("slashRecent", [name, ...(this.#store("slashRecent") || []).filter((n) => n !== name)].slice(0, 20));
+    const used = this.#store("slashUse") || {};
+    used[name] = (used[name] || 0) + 1;
+    this.#store("slashUse", used);
     ta.setRangeText(`/${name} `, a, z, "end");
     this.$.mention.hidden = true;
     this.$.mention.classList.remove("slash");
