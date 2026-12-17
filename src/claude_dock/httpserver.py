@@ -28,6 +28,7 @@
 - POST /claude-dock/api/peer-result  頼んだことの結果（同じ）
 - POST /claude-dock/api/peer-log     頼みに応えた回の経過を返す（同じ）
 - GET  /api/chat/apps                @ で話しかけられるアプリの一覧
+- GET  /api/chat/skills              入力欄で「/」を打ったときのスキル・コマンドの候補（claude_dock.skills）
 - GET  /api/chat/peer-log?app=&id=   ほかのアプリに頼んだこと・話しかけたことの，相手の側の経過
 - POST /claude-dock/api/comments  コメントの操作（add・edit・reply・state・delete）．書いた人は接続元で決める（who=）
 
@@ -211,6 +212,11 @@ def handle_get(h: BaseHTTPRequestHandler, config: DockConfig, allow: Allow = _de
         return True
     if url.path == API + "/apps":
         _json(h, chat.peer_apps() if config.peer_name else [])
+        return True
+    if url.path == API + "/skills":
+        from claude_dock.skills import list_skills
+
+        _json(h, list_skills(config.cwd))
         return True
     if url.path == API + "/peer-log":
         q = parse_qs(url.query)
