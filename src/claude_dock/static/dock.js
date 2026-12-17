@@ -103,6 +103,8 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 .log .a li > ul { list-style: circle; }
 .log .a a { color: #2563eb; text-decoration: underline; }
 .log .a h4 { margin: 6px 0 4px; font-size: 1em; }
+.log .a blockquote { margin: 4px 0 6px; padding: 2px 0 2px 10px; border-left: 3px solid color-mix(in srgb, var(--dock-accent) 45%, white); color: #374151; }
+.log .a blockquote p { margin: 2px 0; }
 .log .a code { background: #e5e7eb; border-radius: 3px; padding: 0 3px; font-size: 0.92em; }
 .log .a pre { background: #e5e7eb; padding: 6px; border-radius: 4px; overflow: auto; white-space: pre-wrap; }
 .log .a table { border-collapse: collapse; font-size: 0.92em; margin: 4px 0; }
@@ -205,7 +207,7 @@ function linkify(t) {
   return h + escH(t.slice(last));
 }
 
-// 返事の Markdown を軽く整える（見出し・箇条書き・表・コード・太字）
+// 返事の Markdown を軽く整える（見出し・箇条書き・引用・表・コード・太字）
 export function md(text) {
   const out = [];
   const lines = String(text).split("\n");
@@ -246,10 +248,15 @@ export function md(text) {
       };
       out.push(build(0, items.length)); continue;
     }
+    if (/^\s*>/.test(l)) {  // 引用（「>」の続く行）．中身はもう一度 Markdown として読む（入れ子の引用・箇条書きも）
+      const buf = [];
+      for (; i < lines.length && /^\s*>/.test(lines[i]); i++) buf.push(lines[i].replace(/^\s*>\s?/, ""));
+      out.push(`<blockquote>${md(buf.join("\n"))}</blockquote>`); continue;
+    }
     if (/^#{1,6}\s/.test(l)) { out.push(`<h4>${inl(l.replace(/^#+\s*/, ""))}</h4>`); i++; continue; }
     if (!l.trim()) { i++; continue; }
     const para = [];
-    for (; i < lines.length && lines[i].trim() && !/^(```|#{1,6}\s|\s*\||\s*([-*]|\d+\.)\s)/.test(lines[i]); i++) para.push(inl(lines[i]));
+    for (; i < lines.length && lines[i].trim() && !/^(```|#{1,6}\s|\s*\||\s*>|\s*([-*]|\d+\.)\s)/.test(lines[i]); i++) para.push(inl(lines[i]));
     out.push(`<p>${para.join("<br>")}</p>`);
   }
   return out.join("");
