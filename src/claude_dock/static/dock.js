@@ -179,6 +179,10 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
     border-top: 2px solid #1f2328; box-shadow: 0 -4px 16px rgba(0,0,0,.15); background: var(--dock-bg); backdrop-filter: none; }
   :host([open]) .grip { display: none; }
 }
+/* タッチの端末：iOS は 16px 未満の入力欄に触れると拡大するので，入力欄だけ 16px に */
+@media (hover: none) and (pointer: coarse) {
+  textarea, input, select { font-size: 16px !important; }
+}
 `;
 
 // メンション：「@」の前が文の先頭・空白・英数字以外（日本語の直後でもよい．メールアドレスの「@」は除く）
