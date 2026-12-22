@@ -192,6 +192,10 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
   .log .a pre { max-width: 100%; box-sizing: border-box; }
   textarea, input, select { font-size: 16px !important; }
 }
+/* タッチの端末：iOS は 16px 未満の入力欄に触れると拡大するので，入力欄だけ 16px に */
+@media (hover: none) and (pointer: coarse) {
+  textarea, input, select { font-size: 16px !important; }
+}
 `;
 
 // メンション：「@」の前が文の先頭・空白・英数字以外（日本語の直後でもよい．メールアドレスの「@」は除く）
