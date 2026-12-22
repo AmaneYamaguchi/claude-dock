@@ -75,6 +75,10 @@ class DockConfig:
     auto_resume: bool = True
     # 画面の［再起動］や Claude の道具 restart_app で，サーバーが自分を起動し直す前に呼ぶもの（書きかけの保存など）
     on_restart: Callable[[], None] | None = None
+    # アプリが Claude に足す道具（MCP サーバー）．会話を始めるたびに呼ぶ（SDK の MCP サーバーは会話ごとに作る）．
+    # 返り値は {名前: サーバー}．アプリどうしの会話（apps）には載らず，このアプリの Claude だけが使える（agy-dock など）
+    extra_mcp: Callable[[], dict] | None = None
+    extra_allowed: tuple[str, ...] = ()  # 確かめずに使ってよい足した道具（mcp__<名前>__<道具>）
 
     @property
     def comments_path(self) -> Path | None:
@@ -417,8 +421,10 @@ class Chat:
             setting_sources=["user", "project", "local"],
             system_prompt={"type": "preset", "preset": "claude_code", "append": self.config.system_append()},
             can_use_tool=self._can_use_tool,
-            allowed_tools=list(self.config.pre_allowed) + (["mcp__apps__list_apps", "mcp__apps__ask_app"] if self.config.peer_name else []),
-            mcp_servers={**({"apps": self._peer_tools()} if self.config.peer_name else {}), "dock": self._dock_tools()},
+            allowed_tools=list(self.config.pre_allowed) + list(self.config.extra_allowed)
+            + (["mcp__apps__list_apps", "mcp__apps__ask_app"] if self.config.peer_name else []),
+            mcp_servers={**({"apps": self._peer_tools()} if self.config.peer_name else {}), "dock": self._dock_tools(),
+                         **(self.config.extra_mcp() if self.config.extra_mcp else {})},
             include_partial_messages=True,
             resume=resume,
             fork_session=bool(resume) and fork,  # 写すときは元の会話（ターミナルの会話）を書き換えない
