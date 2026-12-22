@@ -94,7 +94,11 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
   display: flex; align-items: center; justify-content: center; background: #fff; color: #b91c1c; border-color: #fca5a5; }
 .stop:hover { background: #fee2e2; }
 .stop svg { width: 11px; height: 11px; }
-.log { flex: 1; overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.log { flex: 1; overflow-x: hidden; overflow-y: auto; overscroll-behavior-x: none; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+/* 横にはみ出す中身（表・長い URL・コード）は欄を横に動かさず，その要素の中だけで収める */
+.log > * { min-width: 0; }
+.log table { display: block; max-width: 100%; overflow-x: auto; }
+.log img, .log video { max-width: 100%; height: auto; }
 .log .u { align-self: flex-end; background: #1f2328; color: #fff; border-radius: 10px 10px 2px 10px; padding: 6px 10px; max-width: 88%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .log .a { background: var(--dock-bubble); border-radius: 10px 10px 10px 2px; padding: 6px 10px; max-width: 96%; overflow-wrap: anywhere; line-height: 1.55; }
 .log .a p { margin: 0 0 6px; } .log .a p:last-child { margin: 0; }
