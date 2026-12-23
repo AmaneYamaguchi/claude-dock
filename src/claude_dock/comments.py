@@ -37,6 +37,9 @@ import uuid
 from pathlib import Path
 
 CLAUDE = {"name": "Claude", "kind": "claude"}
+# 人でなく AI の書き手（Claude と，Claude が呼ぶ補助役の Gemini など）．回収待ちの判定や確認待ちへの移り方で人と分ける
+GEMINI = {"name": "Gemini", "kind": "gemini"}
+AGENT_KINDS = ("claude", "gemini")
 STATES = ("open", "review", "done")
 OPS = ("add", "task", "edit", "reply", "state", "delete", "anchor")
 ANCHOR_MAX = 64 * 1024
@@ -112,9 +115,9 @@ class CommentStore:
         out = []
         for c in items:
             if c["type"] == "comment":
-                if c["state"] == "open" and c["id"] not in bundled and _last_by(c).get("kind") != "claude":
+                if c["state"] == "open" and c["id"] not in bundled and _last_by(c).get("kind") not in AGENT_KINDS:
                     out.append(c)
-            elif c["replies"] and _last_by(c).get("kind") != "claude":
+            elif c["replies"] and _last_by(c).get("kind") not in AGENT_KINDS:
                 out.append(c)
         return out
 
@@ -181,7 +184,7 @@ class CommentStore:
                 c = self.items.get(ev["id"])
                 if c is None:
                     raise KeyError(ev["id"])
-                if op in ("edit", "delete", "anchor") and by.get("kind") != "claude" and _author(c, ev.get("i")) != ev["by"]["name"]:
+                if op in ("edit", "delete", "anchor") and by.get("kind") not in AGENT_KINDS and _author(c, ev.get("i")) != ev["by"]["name"]:
                     raise PermissionError("自分の書いたものだけ直せます")
             self._write(ev)
             self._mtime = None  # 読み直す（その間にほかのプロセスが書いた分も入る）
@@ -258,7 +261,7 @@ def _apply(items: dict[str, dict], ev: dict) -> None:
     elif op == "reply":
         c["replies"].append({"by": ev["by"], "t": ev["at"], "text": ev["text"]})
         # Claude が応えたら確認待ち，人が書き足したら未対応に戻す
-        c["state"] = "review" if ev["by"].get("kind") == "claude" else "open"
+        c["state"] = "review" if ev["by"].get("kind") in AGENT_KINDS else "open"
     elif op == "state":
         c["state"] = ev["state"]
         if ev.get("note"):
