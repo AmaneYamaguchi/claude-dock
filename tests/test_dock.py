@@ -143,3 +143,17 @@ def test_sessions_marks_app(tmp_path, monkeypatch):
     monkeypatch.setattr(session, "live_sessions", lambda: {"last"})  # 起動時に前の会話を開きにいかない
     chat = session.Chat(DockConfig(cwd=tmp_path, saved=saved))
     assert {x["id"]: x["app"] for x in chat.sessions()} == {"app1": True, "term1": False, "last": True}
+
+
+def test_images_filter():
+    """画面から届いた画像は，種類・大きさ・枚数を確かめて，合わないものを捨てる（2026-12-24）．"""
+    from claude_dock.session import IMAGE_BYTES, IMAGE_MAX, _images
+
+    ok = {"media_type": "image/png", "data": "iVBORw0KGgo=", "thumb": "data:image/jpeg;base64,AAAA"}
+    assert _images([ok]) == [ok]
+    assert _images([{**ok, "media_type": "image/svg+xml"}]) == []  # 種類が違う
+    assert _images([{**ok, "data": ""}]) == []
+    assert _images([{**ok, "data": "A" * (IMAGE_BYTES + 1)}]) == []  # 大きすぎる
+    assert _images([{**ok, "thumb": 3}])[0]["thumb"] == ""
+    assert len(_images([ok] * (IMAGE_MAX + 3))) == IMAGE_MAX
+    assert _images("x") == [] and _images(None) == []

@@ -22,6 +22,33 @@
 // 見た目は CSS で外から変えられる（claude-dock { --dock-width: 360px } など）．色は --dock-accent ほか（下の :host）
 
 const LOGO = `<svg viewBox="0 0 24 24" fill="#D97757"><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg>`;
+// 画像を，長い辺 1568px まで縮めて base64 にする（小さい PNG・GIF・WebP はそのまま）．欄に出す見本（長い辺 160px）も作る
+async function shrinkImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, ng) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ng; i.src = url; });
+    const w = img.naturalWidth, h = img.naturalHeight, LONG = 1568;
+    const draw = (max, type, q) => {
+      const k = Math.min(1, max / Math.max(w, h)), c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+      const g = c.getContext("2d");
+      if (type === "image/jpeg") { g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); }
+      g.drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL(type, q);
+    };
+    const thumb = draw(160, "image/jpeg", 0.7);
+    let dataUrl;
+    if (Math.max(w, h) <= LONG && file.size < 3.5 * 1024 * 1024 && file.type !== "image/jpeg") {
+      dataUrl = await new Promise((ok, ng) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = ng; r.readAsDataURL(file); });
+    } else {
+      dataUrl = draw(LONG, file.type === "image/png" && Math.max(w, h) <= LONG * 1.5 ? "image/png" : "image/jpeg", 0.9);
+    }
+    const [head, data] = dataUrl.split(",", 2);
+    return { media_type: head.slice(5).split(";")[0], data, thumb };
+  } finally { URL.revokeObjectURL(url); }
+}
+
+const CLIP = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`;
 const SEND = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>`;
 const T = {
   restartAsk: "このアプリ（サーバー）を起動し直しますか？　Claude が返事の最中なら，終わってから起動し直します", restarting: "アプリを起動し直しています…",
@@ -33,6 +60,7 @@ const T = {
   noServer: "サーバーにつながりませんでした．", sendFail: (s) => `送れませんでした（${s}）`, cut: "返事が途中で終わりました",
   pick: "会話を選ぶ", appGroup: "アプリの会話", termGroup: "ターミナルなどの会話（読むだけ）",
   viewing: "ターミナルなどの会話を読んでいます（ここからは送れません）", copy: "写して続ける", back: "戻る",
+  attTitle: "画像を添える（入力欄に貼る・欄に落とすのでも添えられます）", attRemove: "外す", attImage: "［画像］",
   copyTitle: "この会話を写して，アプリの会話として続ける（元の会話は変わりません）", readonly: "この PC で行われた会話を選んで読めます（送ることはできません）",
   readonlyNow: "読むだけ（送ることはできません）", readFail: "読めませんでした", loading: "読み込んでいます…",
   perm: "許可の確認", allow: "許可する", always: "いつも許可", deny: "断る", modeLabel: "許可：",
@@ -160,6 +188,19 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 .in textarea { flex: 1; font: inherit; color: inherit; resize: none; overflow-y: hidden; min-height: 4.2em; padding: 6px; border: 1px solid var(--dock-line); border-radius: 6px; }
 .in button { width: 42px; height: 38px; padding: 0; background: #1f2328; color: #fff; border-color: #1f2328; display: flex; align-items: center; justify-content: center; }
 .in button:hover { background: #374151; }
+/* 画像を添える（貼る・落とす・📎で選ぶ．2026-12-24） */
+.in button.att { width: 34px; background: transparent; color: var(--dock-muted); border-color: var(--dock-line); }
+.in button.att:hover { background: rgba(0,0,0,.05); color: var(--dock-fg); }
+.atts { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 8px 0; }
+.atts[hidden] { display: none; }
+.atts .a { position: relative; width: 56px; height: 56px; border: 1px solid var(--dock-line); border-radius: 6px; overflow: hidden; background: #fff; }
+.atts .a img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.atts .a button { position: absolute; top: 1px; right: 1px; width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 0; background: rgba(0,0,0,.6); color: #fff; font-size: 12px; line-height: 18px; cursor: pointer; }
+.atts .a.busy::after { content: "…"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,.7); }
+:host(.dragover) .panel { outline: 2px dashed #6b7280; outline-offset: -6px; }
+.log .u .imgs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.log .u .imgs img { max-width: 120px; max-height: 120px; border-radius: 4px; display: block; }
+.log .u .imgs .noimg { font-size: 12px; opacity: .8; }
 .in button svg { width: 18px; height: 18px; }
 .log.replay { overflow: hidden; }
 /* 残っている会話を流し込んで一番下まで送る間は，欄全体を薄くして操作できないことを示す */
@@ -306,14 +347,17 @@ class ClaudeDock extends HTMLElement {
         <div class="log"></div>
         <div class="stat">${T.connecting}</div>
         <div class="mention" hidden></div>
+        <div class="atts" hidden></div>
         <div class="in">
+          <button class="att" title="${T.attTitle}" aria-label="${T.attTitle}">${CLIP}</button>
+          <input class="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
           <textarea></textarea>
           <button class="send" title="送信（Enter）" aria-label="送信">${SEND}</button>
         </div>
       </div>`;
     this.dataset.loading = T.loading;
     const q = (s) => root.querySelector(s);
-    this.$ = { log: q(".log"), stat: q(".stat"), text: q("textarea"), send: q(".send"), sess: q(".sess"), mode: q(".mode"), panel: q(".panel"), neu: q(".new"), view: q(".view"), copy: q(".copy"), mention: q(".mention"), upd: q(".upd") };
+    this.$ = { log: q(".log"), stat: q(".stat"), text: q("textarea"), send: q(".send"), sess: q(".sess"), mode: q(".mode"), panel: q(".panel"), neu: q(".new"), view: q(".view"), copy: q(".copy"), mention: q(".mention"), upd: q(".upd"), att: q(".att"), file: q(".file"), atts: q(".atts") };
     q(".upd-ask").addEventListener("click", () => { const u = this.s.update; if (!u) return; this.#dismissUpdate(u); this.#post({ kind: "prompt", text: T.updPrompt(u), page: this.#page() }); });
     q(".upd-later").addEventListener("click", () => { if (this.s.update) this.#dismissUpdate(this.s.update); });
     q(".launch").addEventListener("click", () => this.open());
@@ -322,6 +366,21 @@ class ClaudeDock extends HTMLElement {
     this.$.send.addEventListener("click", () => this.#sendInput());
     this.$.text.addEventListener("keydown", (e) => this.#key(e));
     this.$.text.addEventListener("input", () => this.#fit());
+    // 画像を添える：📎で選ぶ，入力欄に貼る，欄に落とす（2026-12-24）
+    this.atts = [];
+    this.$.att.addEventListener("click", () => this.$.file.click());
+    this.$.file.addEventListener("change", () => { this.#addFiles(this.$.file.files); this.$.file.value = ""; });
+    this.$.text.addEventListener("paste", (e) => {
+      const fs = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith("image/"));
+      if (fs.length) { e.preventDefault(); this.#addFiles(fs); }
+    });
+    this.$.panel.addEventListener("dragover", (e) => { if ([...(e.dataTransfer?.types || [])].includes("Files")) { e.preventDefault(); this.classList.add("dragover"); } });
+    this.$.panel.addEventListener("dragleave", (e) => { if (!this.$.panel.contains(e.relatedTarget)) this.classList.remove("dragover"); });
+    this.$.panel.addEventListener("drop", (e) => {
+      this.classList.remove("dragover");
+      const fs = [...(e.dataTransfer?.files || [])].filter((f) => f.type.startsWith("image/"));
+      if (fs.length) { e.preventDefault(); this.#addFiles(fs); }
+    });
     this.$.log.addEventListener("click", (e) => {
       if (e.target.closest(".stop")) this.#post({ kind: "interrupt" });
       const tb = e.target.closest(".trace");
@@ -429,7 +488,7 @@ class ClaudeDock extends HTMLElement {
     if (name === "placeholder") { this.#placeholder(); return; }
     if (name !== "readonly") return;
     const ro = this.readonly;
-    for (const el of [this.$.neu, this.$.send, this.$.mode, this.$.text]) { el.disabled = ro; el.hidden = ro; }
+    for (const el of [this.$.neu, this.$.send, this.$.mode, this.$.text, this.$.att]) { el.disabled = ro; el.hidden = ro; }
     if (ro) { this.#stat(T.readonly); this.s.es?.close(); this.s.es = null; }
   }
 
@@ -744,7 +803,14 @@ class ClaudeDock extends HTMLElement {
       this.#showUpdate(it.update);
       return;
     }
-    if (k === "user") { s.cur = null; this.#log("u", escH((it.blocks || []).map((b) => b.text || "").join("\n"))); this.#placeStop(); return; }
+    if (k === "user") {
+      s.cur = null;
+      const bl = it.blocks || [], imgs = bl.filter((b) => b.type === "image");
+      const pics = imgs.map((b) => /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(b.thumb || "") ? `<img src="${b.thumb}" alt="">` : `<span class="noimg">${T.attImage}</span>`).join("");
+      this.#log("u", escH(bl.filter((b) => b.type !== "image").map((b) => b.text || "").join("\n")) + (pics ? `<div class="imgs">${pics}</div>` : ""));
+      this.#placeStop();
+      return;
+    }
     if (k === "delta") {
       if (!s.cur) { s.cur = this.#log("a", "", this.self); s.curText = ""; }
       s.curText += it.text;
@@ -832,19 +898,48 @@ class ClaudeDock extends HTMLElement {
     if (id !== was) this.#post({ kind: "resume", id });
   }
 
+  // 添える画像を縮めて（長い辺 1568px まで．Claude が読む大きさ），入力欄の上に小さく並べる
+  async #addFiles(files) {
+    if (this.readonly) return;
+    for (const f of [...files].filter((x) => /^image\/(png|jpeg|gif|webp)$/.test(x.type)).slice(0, Math.max(0, 8 - this.atts.length))) {
+      const a = { id: Math.random().toString(36).slice(2), busy: true };
+      this.atts.push(a);
+      this.#drawAtts();
+      try { Object.assign(a, await shrinkImage(f), { busy: false }); }
+      catch { this.atts = this.atts.filter((x) => x !== a); }
+      this.#drawAtts();
+    }
+  }
+
+  #drawAtts() {
+    const box = this.$.atts;
+    box.hidden = !this.atts.length;
+    box.innerHTML = this.atts.map((a) => `<div class="a${a.busy ? " busy" : ""}" data-id="${a.id}">${a.thumb ? `<img src="${a.thumb}" alt="">` : ""}<button title="${T.attRemove}" aria-label="${T.attRemove}">×</button></div>`).join("");
+    for (const b of box.querySelectorAll("button")) b.addEventListener("click", () => {
+      const id = b.parentElement.dataset.id;
+      this.atts = this.atts.filter((x) => x.id !== id);
+      this.#drawAtts();
+    });
+  }
+
   #sendInput() {
     const ta = this.$.text, t = ta.value.trim();
-    if (!t || this.readonly) return;
+    if ((!t && !this.atts.length) || this.readonly) return;
+    if (this.atts.some((a) => a.busy)) return;  // 縮めている途中は待つ
+    const images = this.atts.map(({ media_type, data, thumb }) => ({ media_type, data, thumb }));
     // メンション：文の先頭が @（宛先をはっきり決めた発言）なら，ほかのアプリにはそれぞれ全文を直接送る（この欄のアプリ宛てを含めばこの欄にも）．
     // 文の途中の @ だけなら，この欄の Claude への発言（相手に触れただけ）としてこの欄にだけ送る．相手に伝える必要があればこの欄の Claude が話しかける
     const to = this.#mentions(t), others = [...to].filter((a) => a !== this.self);
     const addressed = others.length && this.#mentions(t.match(/^\s*(@[^\s@]+)/)?.[1] || "").size > 0;
     if (addressed) for (const app of others) this.#post({ kind: "mention", app, text: t, page: this.#page() });
-    if (!addressed || to.has(this.self)) this.#post({ kind: "prompt", text: t, page: this.#page() });
+    if (!addressed || to.has(this.self)) this.#post({ kind: "prompt", text: t, page: this.#page(), ...(images.length ? { images } : {}) });
     this.$.mention.hidden = true;
-    const hist = (this.#store("chatHist") || []).filter((x) => x !== t);
-    hist.push(t);
-    this.#store("chatHist", hist.slice(-100));
+    this.atts = []; this.#drawAtts();
+    if (t) {
+      const hist = (this.#store("chatHist") || []).filter((x) => x !== t);
+      hist.push(t);
+      this.#store("chatHist", hist.slice(-100));
+    }
     this.s.hi = null;
     ta.value = "";
     this.#fit();
