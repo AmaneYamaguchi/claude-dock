@@ -40,6 +40,8 @@ const T = {
 
 // コメントのアイコン（tat app の図のページの道具と同じ吹き出し．アプリ側のボタンにも使えるよう export する）
 const CHECK_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
+// 人でなく AI の書き手（Claude と，Claude が呼ぶ補助役の Gemini）
+export const AGENT_KINDS = ["claude", "gemini"];
 export const COMMENT_ICON = `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
 
 const STYLE = `
@@ -79,6 +81,7 @@ button.ok svg { width: 16px; height: 16px; fill: none; stroke: currentColor; str
 .m { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
 .m .by { font-weight: 600; margin-right: 6px; }
 .m .by.claude { color: #b4532a; }
+.m .by.gemini { color: #1a62c9; }
 .m .t { color: #9ca3af; font-size: 11px; margin-left: 4px; }
 .m .mine { display: inline-flex; gap: 4px; margin-left: 6px; }
 .m .mine button { width: 3.5em; font-size: 11px; padding: 0; }
@@ -514,7 +517,7 @@ class ClaudeComments extends HTMLElement {
       if (!r) continue;
       const t = bundle[c.id];  // 束ねたタスク
       if (c.state === "review" || t?.state === "review") review.push(r);
-      else if ([...(c.replies || []), ...(t?.replies || [])].some((x) => x.by?.kind === "claude")) replied.push(r);
+      else if ([...(c.replies || []), ...(t?.replies || [])].some((x) => AGENT_KINDS.includes(x.by?.kind))) replied.push(r);
       else open.push(r);
     }
     CSS.highlights.set("claude-comment", new Highlight(...open));
@@ -566,8 +569,8 @@ class ClaudeComments extends HTMLElement {
     const key = this.openKey;
     // 文字のそばに開いたとき（印を押した・文字を選んで書く）は，その一件だけを出す（同じ所のほかのコメントは並べない）．2026-12-07
     const cs = this.#comments().filter((c) => c.key === key && (!this.openRange || c.id === this.focusComment)), bundle = this.#bundle();
-    const mine = (by) => this.me && by.kind !== "claude" && by.name === this.me.name;
-    const msg = (by, t, text, edit) => `<div class="m"><span class="by${by.kind === "claude" ? " claude" : ""}">${escH(by.name)}</span><span class="t">${fmt(t)}</span>${
+    const mine = (by) => this.me && !AGENT_KINDS.includes(by.kind) && by.name === this.me.name;
+    const msg = (by, t, text, edit) => `<div class="m"><span class="by${AGENT_KINDS.includes(by.kind) ? ` ${by.kind}` : ""}">${escH(by.name)}</span><span class="t">${fmt(t)}</span>${
       mine(by) ? `<span class="mine"><button data-a="edit" data-i="${edit}">${T.edit}</button>${edit === "" ? `<button data-a="del">${T.del}</button>` : ""}</span>` : ""}<br>${escH(text)}</div>`;
     const draft = this.draft && this.draft.key === key
       ? `<div class="c">${this.draft.quote ? `<div class="q">「${escH(this.draft.quote.slice(0, 80))}」</div>` : this.draft.pos ? `<div class="q">${T.point}</div>` : ""}<textarea class="new" placeholder="${T.newPh}"></textarea></div>` : "";
@@ -665,7 +668,7 @@ class ClaudeComments extends HTMLElement {
 
   // 1つのタスク（シートとその場の欄で同じ形）
   #taskHtml(t, byId) {
-    const msg = (by, tm, text) => `<div class="m"><span class="by${by.kind === "claude" ? " claude" : ""}">${escH(by.name)}</span><span class="t">${fmt(tm)}</span><br>${escH(text)}</div>`;
+    const msg = (by, tm, text) => `<div class="m"><span class="by${AGENT_KINDS.includes(by.kind) ? ` ${by.kind}` : ""}">${escH(by.name)}</span><span class="t">${fmt(tm)}</span><br>${escH(text)}</div>`;
     const refLabel = (c) => {
       const label = this.#el(c.key)?.dataset.commentLabel || c.key;
       return `${label}：${c.quote ? `「${c.quote.slice(0, 30)}」` : c.pos ? T.point : ""} ${c.text.slice(0, 40)}`;
