@@ -266,6 +266,9 @@ def _stream(h: BaseHTTPRequestHandler, chat) -> None:
         pass
 
 
+BODY_MAX = 64 * 1024 * 1024
+
+
 def _body(h: BaseHTTPRequestHandler, ok: bool) -> dict | None:
     """同じオリジンからの JSON の本文．だめなら断りを返して None．"""
     if not ok or not same_origin(h):
@@ -274,8 +277,12 @@ def _body(h: BaseHTTPRequestHandler, ok: bool) -> dict | None:
     if not (h.headers.get("Content-Type") or "").startswith("application/json"):
         h.send_error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE)  # 別のサイトのフォームからの送信（text/plain など）は断る
         return None
+    n = int(h.headers.get("Content-Length", 0) or 0)
+    if n > BODY_MAX:  # 画像を添えた発言でも収まる大きさ（画像は画面の側で縮めてから送る）
+        h.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        return None
     try:
-        data = json.loads(h.rfile.read(int(h.headers.get("Content-Length", 0))))
+        data = json.loads(h.rfile.read(n))
     except ValueError:
         data = None
     if not isinstance(data, dict):

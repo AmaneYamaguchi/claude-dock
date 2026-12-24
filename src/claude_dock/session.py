@@ -102,6 +102,30 @@ class DockConfig:
         return note + self.app_note
 
 
+# 発言に添える画像（欄に貼る・落とす・選ぶ．2026-12-24）．種類と大きさを絞る（画面の側で長い辺を縮めてから送る）
+IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+IMAGE_MAX = 8      # 1回に添えられる枚数
+IMAGE_BYTES = 6 * 1024 * 1024  # 1枚の base64 の長さの上限
+
+
+def _images(raw) -> list[dict]:
+    """画面から届いた画像（{media_type, data, thumb}）を確かめる．合わないものは捨てる．"""
+    out = []
+    for x in raw if isinstance(raw, list) else []:
+        if not isinstance(x, dict) or x.get("media_type") not in IMAGE_TYPES:
+            continue
+        data = x.get("data")
+        if not isinstance(data, str) or not data or len(data) > IMAGE_BYTES:
+            continue
+        thumb = x.get("thumb") if isinstance(x.get("thumb"), str) and len(x["thumb"]) < 200_000 else ""
+        out.append({"media_type": x["media_type"], "data": data, "thumb": thumb})
+    return out[:IMAGE_MAX]
+
+
+async def _one(message: dict):
+    yield message
+
+
 def _blocks(content) -> list[dict]:
     """メッセージの中身を，画面が描く形（API の content ブロックの辞書）にそろえる．"""
     if isinstance(content, str):
@@ -499,7 +523,8 @@ class Chat:
             if not texts or any("<command-" in (b.get("text") or "") or "<system-reminder>" in (b.get("text") or "")
                                 for b in texts):
                 return []
-            return [{"kind": "user", "blocks": texts}]
+            n_img = sum(1 for b in blocks if b.get("type") == "image")  # 添えた画像は，履歴では枚数の印だけ出す
+            return [{"kind": "user", "blocks": texts + [{"type": "image", "thumb": ""}] * n_img}]
         out = [{"kind": "assistant", "blocks": blocks}]
         for b in blocks:  # ほかのアプリに頼んだこと
             if b.get("type") == "tool_use" and b.get("name") == "mcp__apps__ask_app":
@@ -620,14 +645,20 @@ class Chat:
         kind = data.get("kind")
         if kind == "prompt":
             text = (data.get("text") or "").strip()
-            if not text:
+            images = _images(data.get("images"))
+            if not text and not images:
                 return
+            if not text:
+                text = "（画像）"
             page = (data.get("page") or "").strip()
             if not text.startswith("/") and page:  # /compact などの命令はそのまま
                 text_q = f"<{CONTEXT_TAG}>開いているページ: {page}</{CONTEXT_TAG}>\n\n{text}"
             else:
                 text_q = text
-            await self._send(text_q, show={"kind": "user", "blocks": [{"type": "text", "text": text}]})
+            # 欄に出すのは小さな見本だけ（流れは残してつなぐたびに送り直すので，元の画像は載せない）
+            show = {"kind": "user", "blocks": [{"type": "text", "text": text}]
+                    + [{"type": "image", "thumb": im["thumb"]} for im in images]}
+            await self._send(text_q, show=show, images=images)
         elif kind == "mention":  # 利用者が @ でほかのアプリの Claude に直接話しかける
             await self._mention(str(data.get("app") or ""), (data.get("text") or "").strip())
         elif kind == "answer":
@@ -659,7 +690,7 @@ class Chat:
         elif kind == "copy" and data.get("id"):  # ターミナルなどの会話を写して，アプリの会話として続ける
             await self.start(resume=data["id"], fork=True)
 
-    async def _send(self, text: str, show: dict | None = None) -> bool:
+    async def _send(self, text: str, show: dict | None = None, images: list[dict] | None = None) -> bool:
         """会話に発言を送る（つながっていなければつなぐ）．送れなければ False．"""
         if not self.client:
             if self.lost and self.lost in live_sessions():
@@ -671,7 +702,12 @@ class Chat:
         self.busy = True
         self.turn_text = ""
         self.emit(self.state(), keep=False)
-        await self.client.query(text)
+        if images:  # 画像を添えるときは，content のブロックの並びで送る
+            content = [{"type": "text", "text": text}] + [
+                {"type": "image", "source": {"type": "base64", "media_type": im["media_type"], "data": im["data"]}} for im in images]
+            await self.client.query(_one({"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None}))
+        else:
+            await self.client.query(text)
         return True
 
     # ---- アプリどうしの会話（ループのスレッドで） ----
