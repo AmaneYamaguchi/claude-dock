@@ -64,6 +64,7 @@ CONFIG = DockConfig(cwd=REPO, ..., comments=True)  # 置き場は既定の <作�
 - 状態：未対応 → 確認待ち（Claude が応えた・直した）→ 済み（人がチェック）．人が返事を書くと未対応に戻る．タスクを済みにすると束ねたコメントも済み
 - 「タスク n」でタスクシート（左の一覧）．`<claude-comments tasks="cards">`（または `both`）で束ねたコメントの所に札も浮かべる（図向け）
 - `data-comment-points` を付けた要素（図・PDF のページ）では，押した場所を指すコメント（ピン）になる．
+- `data-comment-points` を付けた要素があるページでは「ペン」が出て，その上をなぞって手書きのコメントを付けられる（指・マウス・ペン．色は 4 色）．線は `anchor: {kind: "pen", color, strokes: [[[x, y], …], …]}`（要素の中の割合）．`<img>` なら `anchor.image` にその src．
   エディタの本文などは，アプリが `compose({key, quote, start})` を呼ぶ
 - 外から招いた人にコメントだけ許すときは `handle_get(..., allow_comment=...)`
 
