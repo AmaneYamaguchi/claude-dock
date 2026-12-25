@@ -8,6 +8,10 @@
 //   - 印の付いた所の中で文字を選ぶ → そばに出るコメントのアイコン（吹き出し）を押す（選んだ文字へのコメント．textarea・input の中の選択も使える）
 //   - 「コメント」を押してコメントの状態にし，印の付いた所を押す（その所全体へのコメント．Esc かもう一度押すと抜ける）
 //     印に data-comment-points も付けた所（図・PDF のページなど）では，押した場所を指すコメントになる（pos：要素の中の割合）
+//   - 「ペン」を押してペンの状態にし，data-comment-points の所をなぞる（手書きのコメント．指・マウス・ペンで描ける．
+//     何本か描いてから言葉を足して Enter，言葉なしでよければ「付ける」）．線は anchor {kind: "pen", color, strokes: [[[x, y], …], …]}
+//     （要素の中の割合．小数 4 桁．間引いてある）．要素が <img> なら anchor.image にその src を入れる．
+//     ほかのアプリが書いた anchor {kind: "pen", pts: [[x, y], …]}（1 本）も同じように描く
 //   - エディタの本文など，部品が直に扱えない所は，アプリが compose({key, quote?, start?, pos?}) を呼ぶ
 // 見え方
 //   - コメントのある所の右上に件数の札（未回収は黄，Claude が応えて確認待ちは青）．押すとやりとりの欄が開く
@@ -36,7 +40,11 @@ const T = {
   noTasks: "タスクはまだありません（「回収」で Claude がコメントをタスクに束ねます）", doneTasks: (n) => `済み ${n}`,
   taskStates: { open: "未対応", review: "確認待ち", done: "済み" }, question: "質問", bundled: (n) => `→ タスク ${n}`,
   point: "場所を指したコメント", check: "済みにする",
+  pen: "ペン", penOn: "ペン中", penTitle: "図の上をなぞって手書きのコメントを付ける（Esc で抜ける）", ink: "手書き",
+  inkAdd: "付ける", inkUndo: "1 本戻す", inkDefault: "（手書き）", color: "色を変える",
 };
+const INK = ["#e11d48", "#2563eb", "#16a34a", "#111827"];  // 赤・青・緑・黒
+export const PEN_ICON = `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>`;
 
 // コメントのアイコン（tat app の図のページの道具と同じ吹き出し．アプリ側のボタンにも使えるよう export する）
 const CHECK_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
@@ -98,6 +106,16 @@ textarea { width: 100%; font: inherit; resize: none; min-height: 2.6em; padding:
 .mark { position: fixed; pointer-events: auto; height: 18px; padding: 0 6px; border-radius: 9px; font-size: 11px; font-weight: 700; line-height: 18px;
   border: none; color: #fff; background: #6d28d9; cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
 .mark.review { background: #3b82f6; }
+/* 手書きの線（ペン） */
+.tools .pen.on { background: #1f2328; color: #fff; border-color: #1f2328; }
+.tools .swatch { width: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.tools .swatch i { width: 14px; height: 14px; border-radius: 50%; display: block; }
+.ink { position: fixed; pointer-events: none; overflow: visible; }
+.ink polyline { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.ink.review polyline { stroke-dasharray: 6 4; }
+.ink.flash polyline { stroke-width: 6; }
+.pop .inkrow { display: flex; gap: 6px; justify-content: flex-end; }
+.pop .inkrow button { width: 6em; font-size: 12px; padding: 2px 0; }
 /* 場所を指したコメントのピン */
 .pin { position: fixed; pointer-events: auto; width: 18px; height: 18px; margin: -9px 0 0 -9px; padding: 0; border-radius: 50%;
   border: 2px solid #fff; background: #f59e0b; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
@@ -142,6 +160,8 @@ const DOC_CSS = `
 ::highlight(claude-comment-flash) { background: rgba(217, 119, 87, .55); }
 html[data-claude-comment-mode] [data-comment-key] { cursor: crosshair; }
 html[data-claude-comment-mode] [data-comment-key]:hover { outline: 2px dashed #d97757; outline-offset: 2px; }
+html[data-claude-pen-mode] [data-comment-points] { cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+html[data-claude-pen-mode] [data-comment-points]:hover { outline: 2px dashed #e11d48; outline-offset: 2px; }
 `;
 
 const escH = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -167,6 +187,25 @@ function caretRect(ta, index) {
   return { right: left, top, bottom: top + h };
 }
 
+// 線の点を間引く（Ramer–Douglas–Peucker．eps は割合の座標での許すずれ）
+function simplify(pts, eps) {
+  if (pts.length < 3) return pts.slice();
+  const keep = new Uint8Array(pts.length);
+  keep[0] = keep[pts.length - 1] = 1;
+  const stack = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop();
+    const [ax, ay] = pts[a], [bx, by] = pts[b], dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy);
+    let far = -1, dmax = 0;
+    for (let i = a + 1; i < b; i++) {  // 両端が重なる（丸く囲んだ）ときは端からの距離
+      const d = L < 1e-9 ? Math.hypot(pts[i][0] - ax, pts[i][1] - ay) : Math.abs(dy * (pts[i][0] - ax) - dx * (pts[i][1] - ay)) / L;
+      if (d > dmax) { dmax = d; far = i; }
+    }
+    if (dmax > eps) { keep[far] = 1; stack.push([a, far], [far, b]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+
 class ClaudeComments extends HTMLElement {
   constructor() {
     super();
@@ -175,14 +214,21 @@ class ClaudeComments extends HTMLElement {
     this.me = null;
     this.mode = false;
     this.openKey = null;   // やりとりの欄を開いている所
-    this.draft = null;     // 書きかけの新しいコメント {key, quote, start}
+    this.draft = null;     // 書きかけの新しいコメント {key, quote, start, pos, anchor}
+    this.pen = false;
+    this.inkColor = INK[0];
+    this.stroke = null;    // なぞっている線 {el, key, pts}
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${STYLE}</style>
-      <div class="tools"><button class="mode" title="${T.modeTitle}">${COMMENT_ICON}<span>${T.mode}</span></button><button class="tasksbtn" title="${T.tasksTitle}">${T.tasks(0)}</button><button class="collect" title="${T.collectTitle}">${T.collect(0)}</button></div>
-      <div class="layer"><button class="selbtn" hidden title="${T.sel}" aria-label="${T.sel}">${COMMENT_ICON}</button><div class="pins"></div><div class="badges"></div><div class="marks"></div><div class="cards"></div><div class="pop" hidden></div><div class="sheet" hidden></div><div class="tpop" hidden></div></div>`;
+      <div class="tools"><button class="mode" title="${T.modeTitle}">${COMMENT_ICON}<span>${T.mode}</span></button><button class="pen" title="${T.penTitle}" hidden>${PEN_ICON}<span>${T.pen}</span></button><button class="swatch" title="${T.color}" hidden><i></i></button><button class="tasksbtn" title="${T.tasksTitle}">${T.tasks(0)}</button><button class="collect" title="${T.collectTitle}">${T.collect(0)}</button></div>
+      <div class="layer"><button class="selbtn" hidden title="${T.sel}" aria-label="${T.sel}">${COMMENT_ICON}</button><div class="inks"></div><div class="pins"></div><div class="badges"></div><div class="marks"></div><div class="cards"></div><div class="pop" hidden></div><div class="sheet" hidden></div><div class="tpop" hidden></div></div>`;
     const q = (s) => root.querySelector(s);
     this.$ = { mode: q(".mode"), collect: q(".collect"), sel: q(".selbtn"), badges: q(".badges"), pop: q(".pop"),
-      pins: q(".pins"), marks: q(".marks"), cards: q(".cards"), sheet: q(".sheet"), tpop: q(".tpop"), tasksbtn: q(".tasksbtn") };
+      pins: q(".pins"), marks: q(".marks"), cards: q(".cards"), sheet: q(".sheet"), tpop: q(".tpop"), tasksbtn: q(".tasksbtn"),
+      pen: q(".pen"), swatch: q(".swatch"), inks: q(".inks") };
+    this.$.pen.addEventListener("click", () => this.setPen(!this.pen));
+    this.$.swatch.addEventListener("click", () => { this.inkColor = INK[(INK.indexOf(this.inkColor) + 1) % INK.length]; this.#swatch(); });
+    this.#swatch();
     this.$.tasksbtn.addEventListener("click", () => this.toggleSheet());
     this.$.pins.addEventListener("click", (e) => { const b = e.target.closest(".pin"); if (b) this.show(b.dataset.key); });
     this.$.cards.addEventListener("click", (e) => { const b = e.target.closest(".card"); if (b) this.showTask(b.dataset.task); });
@@ -217,7 +263,7 @@ class ClaudeComments extends HTMLElement {
     this.onSel = () => this.#selection();
     this.onDown = (e) => { this.#outsideTask(e); this.#outsideClick(e); this.#modeClick(e); this.#quoteClick(e); };
     this.onKey = (e) => {
-      if (e.key === "Escape") { if (this.mode) this.setMode(false); else { this.hide(); this.hideTask(); } }
+      if (e.key === "Escape") { if (this.mode) this.setMode(false); else if (this.pen) this.setPen(false); else { this.hide(); this.hideTask(); } }
       // Ctrl+Alt+M：選んだ文字があればそこにコメントを書く．無ければ「コメント」の札（押した所に書く）を入れる・外す．2026-12-07，residual-dof-autonomy の著者
       if (e.ctrlKey && e.altKey && !e.shiftKey && !e.metaKey && e.code === "KeyM") {
         e.preventDefault();
@@ -225,10 +271,19 @@ class ClaudeComments extends HTMLElement {
         if (this.sel) this.compose(this.sel); else this.setMode(!this.mode);
       }
     };
+    this.onPenDown = (e) => this.#penDown(e);
+    this.onPenMove = (e) => this.#penMove(e);
+    this.onPenUp = (e) => this.#penUp(e);
+    this.onDrag = (e) => { if (this.pen && e.target.closest?.("[data-comment-points]")) e.preventDefault(); };
     this.onMove = () => { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.place(); }); };
     doc.addEventListener("selectionchange", this.onSel);
     doc.addEventListener("select", this.onSel, true);  // textarea・input の中の選択
     doc.addEventListener("click", this.onDown, true);
+    doc.addEventListener("pointerdown", this.onPenDown, true);
+    doc.addEventListener("pointermove", this.onPenMove, true);
+    doc.addEventListener("pointerup", this.onPenUp, true);
+    doc.addEventListener("pointercancel", this.onPenUp, true);
+    doc.addEventListener("dragstart", this.onDrag, true);
     doc.addEventListener("keydown", this.onKey);
     doc.addEventListener("scroll", this.onMove, true);
     doc.defaultView.addEventListener("resize", this.onMove);
@@ -243,6 +298,11 @@ class ClaudeComments extends HTMLElement {
     doc.removeEventListener("selectionchange", this.onSel);
     doc.removeEventListener("select", this.onSel, true);
     doc.removeEventListener("click", this.onDown, true);
+    doc.removeEventListener("pointerdown", this.onPenDown, true);
+    doc.removeEventListener("pointermove", this.onPenMove, true);
+    doc.removeEventListener("pointerup", this.onPenUp, true);
+    doc.removeEventListener("pointercancel", this.onPenUp, true);
+    doc.removeEventListener("dragstart", this.onDrag, true);
     doc.removeEventListener("keydown", this.onKey);
     doc.removeEventListener("scroll", this.onMove, true);
     doc.defaultView?.removeEventListener("resize", this.onMove);
@@ -293,6 +353,7 @@ class ClaudeComments extends HTMLElement {
 
   // ---- 付ける ----
   setMode(on) {
+    if (on && this.pen) this.setPen(false);
     this.mode = on;
     this.$.mode.classList.toggle("on", on);
     this.$.mode.querySelector("span").textContent = on ? T.modeOn : T.mode;
@@ -302,7 +363,7 @@ class ClaudeComments extends HTMLElement {
   // 欄の外を押したら欄を閉じる（書きかけの新しいコメントがあるときは閉じない）．2026-12-06，residual-dof-autonomy の著者
   // タスクシートも同じ（返事を書きかけのときは閉じない）．2026-12-06，著者「タスクシートなども関係ないところを押したら閉じる」
   #outsideClick(e) {
-    if (this.mode || e.composedPath().includes(this)) return;
+    if (this.mode || this.pen || e.composedPath().includes(this)) return;  // ペンでなぞり終えた後のクリックで，開いたばかりの欄を閉じない
     if (this.openKey && !this.$.pop.querySelector("textarea.new")?.value.trim()) this.hide();
     if (!this.$.sheet.hidden && ![...this.$.sheet.querySelectorAll("textarea")].some((x) => x.value.trim())) this.toggleSheet(false);
   }
@@ -317,7 +378,7 @@ class ClaudeComments extends HTMLElement {
 
   // 色の付いた文字（コメントの印）を押したら，そのコメントのカードをその場に開く．2026-12-07，residual-dof-autonomy の著者
   #quoteClick(e) {
-    if (this.mode || e.composedPath().includes(this)) return;
+    if (this.mode || this.pen || e.composedPath().includes(this)) return;
     const sel = this.ownerDocument.getSelection?.();
     if (sel && !sel.isCollapsed) return;  // 文字を選んだだけのとき
     for (const c of this.#active()) {
@@ -344,6 +405,97 @@ class ClaudeComments extends HTMLElement {
       const pos = { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
       this.compose({ key: el.dataset.commentKey, pos });
     } else this.compose({ key: el.dataset.commentKey });
+  }
+
+  // ---- ペン（手書きのコメント） ----
+  setPen(on) {
+    if (on && this.mode) this.setMode(false);
+    this.pen = on;
+    this.$.pen.classList.toggle("on", on);
+    this.$.pen.querySelector("span").textContent = on ? T.penOn : T.pen;
+    this.$.swatch.hidden = !on;
+    this.ownerDocument.documentElement.toggleAttribute("data-claude-pen-mode", on);
+  }
+
+  #swatch() { this.$.swatch.querySelector("i").style.background = this.inkColor; }
+
+  #penDown(e) {
+    if (!this.pen || e.composedPath().includes(this) || (e.pointerType === "mouse" && e.button !== 0)) return;
+    const el = e.target.closest?.("[data-comment-points]");
+    if (!el || !el.dataset.commentKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // 別の所に書きかけがあれば，そちらは捨てて描き始める
+    if (this.draft && (this.draft.key !== el.dataset.commentKey || !this.draft.anchor)) this.hide();
+    this.stroke = { el, key: el.dataset.commentKey, pts: [], id: e.pointerId };
+    try { e.target.setPointerCapture?.(e.pointerId); } catch { /* 捕まえられない要素 */ }
+    this.#penAdd(e);
+  }
+
+  #penAdd(e) {
+    const s = this.stroke, r = s.el.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    s.pts.push([Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]);
+    this.#drawInks();
+  }
+
+  #penMove(e) {
+    if (!this.stroke || e.pointerId !== this.stroke.id) return;
+    e.preventDefault();
+    for (const ev of e.getCoalescedEvents?.() || [e]) this.#penAdd(ev);
+  }
+
+  #penUp(e) {
+    const s = this.stroke;
+    if (!s || e.pointerId !== s.id) return;
+    this.stroke = null;
+    const r = s.el.getBoundingClientRect();
+    const pts = simplify(s.pts, 2 / Math.max(r.width, r.height, 1)).map(([x, y]) => [+x.toFixed(4), +y.toFixed(4)]);
+    if (pts.length < 2) { this.#drawInks(); return; }  // 点を打っただけ
+    const d = this.draft && this.draft.key === s.key && this.draft.anchor?.kind === "pen" ? this.draft : null;
+    if (d) { d.anchor.strokes.push(pts); this.#renderPop(); this.#drawInks(); return; }
+    const last = pts[pts.length - 1];
+    const anchor = { kind: "pen", color: this.inkColor, strokes: [pts] };
+    if (s.el.tagName === "IMG") anchor.image = s.el.getAttribute("src");
+    this.compose({ key: s.key, pos: { x: last[0], y: last[1] }, anchor });
+  }
+
+  async #addInk() {
+    const d = this.draft, ta = this.$.pop.querySelector("textarea.new");
+    if (!d) return;
+    const text = ta?.value.trim() || T.inkDefault;
+    this.draft = null;
+    const c = await this.op({ op: "add", key: d.key, pos: d.pos, anchor: d.anchor, text });
+    if (!c) this.draft = d;
+    this.#drawInks();
+  }
+
+  // 手書きの線を，その要素の今の位置に重ねる（保存したもの・書きかけ・なぞっているもの）
+  #drawInks() {
+    const svg = this.$.inks, ns = "http://www.w3.org/2000/svg";
+    const bundle = this.#bundle();
+    const list = this.#active().filter((c) => c.anchor?.kind === "pen")
+      .map((c) => ({ id: c.id, key: c.key, color: c.anchor.color || INK[0], strokes: c.anchor.strokes || (c.anchor.pts ? [c.anchor.pts] : []),
+        cls: bundle[c.id] ? "" : c.state === "review" ? "review" : "" }));
+    if (this.draft?.anchor?.kind === "pen") list.push({ id: "draft", key: this.draft.key, color: this.draft.anchor.color, strokes: this.draft.anchor.strokes, cls: "" });
+    if (this.stroke) list.push({ id: "live", key: this.stroke.key, color: this.inkColor, strokes: [this.stroke.pts], cls: "" });
+    svg.replaceChildren(...list.map((it) => {
+      const r = this.#el(it.key)?.getBoundingClientRect();
+      const g = document.createElementNS(ns, "svg");
+      g.setAttribute("class", `ink ${it.cls}`);
+      g.dataset.id = it.id;
+      if (!r || !r.width || !r.height || r.bottom < 0 || r.top > innerHeight) { g.style.display = "none"; return g; }
+      g.setAttribute("viewBox", "0 0 1 1");
+      g.setAttribute("preserveAspectRatio", "none");
+      Object.assign(g.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+      for (const pts of it.strokes) {
+        const pl = document.createElementNS(ns, "polyline");
+        pl.setAttribute("points", pts.map((p) => p.join(",")).join(" "));
+        pl.style.stroke = it.color;
+        g.appendChild(pl);
+      }
+      return g;
+    }));
   }
 
   // 印の付いた所の中で文字を選んだら，そばにコメントのアイコンを出す
@@ -406,6 +558,7 @@ class ClaudeComments extends HTMLElement {
     this.$.collect.classList.toggle("has", n > 0);
     this.$.collect.hidden = !this.#dock();
     this.shadowRoot.querySelector(".tools").hidden = this.hasAttribute("no-tools");
+    this.$.pen.hidden = !this.ownerDocument.querySelector("[data-comment-points]");
     const bundle = this.#bundle(), cards = this.#mode !== "sheet";
     const open = this.#tasks().filter((t) => t.state !== "done");
     this.$.tasksbtn.textContent = T.tasks(open.length);
@@ -444,6 +597,7 @@ class ClaudeComments extends HTMLElement {
   }
 
   place() {
+    this.#drawInks();
     for (const p of this.$.pins.children) {
       const c = this.items.find((x) => x.id === p.dataset.id), a = c && this.#anchor(c);
       p.hidden = !a || a.y < 0 || a.y > innerHeight;
@@ -573,7 +727,8 @@ class ClaudeComments extends HTMLElement {
     const msg = (by, t, text, edit) => `<div class="m"><span class="by${AGENT_KINDS.includes(by.kind) ? ` ${by.kind}` : ""}">${escH(by.name)}</span><span class="t">${fmt(t)}</span>${
       mine(by) ? `<span class="mine"><button data-a="edit" data-i="${edit}">${T.edit}</button>${edit === "" ? `<button data-a="del">${T.del}</button>` : ""}</span>` : ""}<br>${escH(text)}</div>`;
     const draft = this.draft && this.draft.key === key
-      ? `<div class="c">${this.draft.quote ? `<div class="q">「${escH(this.draft.quote.slice(0, 80))}」</div>` : this.draft.pos ? `<div class="q">${T.point}</div>` : ""}<textarea class="new" placeholder="${T.newPh}"></textarea></div>` : "";
+      ? `<div class="c">${this.draft.quote ? `<div class="q">「${escH(this.draft.quote.slice(0, 80))}」</div>` : this.draft.anchor?.kind === "pen" ? `<div class="q">${T.ink}（${this.draft.anchor.strokes.length}）</div>` : this.draft.pos ? `<div class="q">${T.point}</div>` : ""}<textarea class="new" placeholder="${T.newPh}"></textarea>${
+        this.draft.anchor?.kind === "pen" ? `<div class="inkrow"><button data-a="inkundo">${T.inkUndo}</button><button data-a="inkadd">${T.inkAdd}</button></div>` : ""}</div>` : "";
     const fresh = this.$.pop.querySelector("textarea.new")?.value || "";  // 書きかけは描き直しても残す
     const replies = Object.fromEntries([...this.$.pop.querySelectorAll("textarea.reply")].map((x) => [x.closest(".c").dataset.id, x.value]));
     const label = this.#el(key)?.dataset.commentLabel || key;
@@ -598,7 +753,13 @@ class ClaudeComments extends HTMLElement {
     const b = e.target.closest("[data-a]");
     if (!b) return;
     const a = b.dataset.a, id = b.closest(".c")?.dataset.id, c = this.items.find((x) => x.id === id);
-    if (a === "close") return this.hide();
+    if (a === "close") { this.hide(); return this.#drawInks(); }
+    if (a === "inkadd") return this.#addInk();
+    if (a === "inkundo" && this.draft?.anchor) {
+      this.draft.anchor.strokes.pop();
+      if (!this.draft.anchor.strokes.length) this.hide(); else this.#renderPop();
+      return this.#drawInks();
+    }
     if (a === "task") return this.toggleSheet(true, b.dataset.task);
     if (a === "done") return this.op({ op: "state", id, state: "done" });
     if (a === "open") return this.op({ op: "state", id, state: "open" });
@@ -631,7 +792,7 @@ class ClaudeComments extends HTMLElement {
     if (ta.classList.contains("new")) {
       const d = this.draft;
       this.draft = null;
-      const c = await this.op({ op: "add", key: d.key, quote: d.quote, start: d.start, pos: d.pos, text });
+      const c = await this.op({ op: "add", key: d.key, quote: d.quote, start: d.start, pos: d.pos, ...(d.anchor ? { anchor: d.anchor } : {}), text });
       if (!c) { this.draft = d; ta.disabled = false; }
     } else if (ta.classList.contains("fix")) {
       const i = ta.dataset.i;
@@ -671,7 +832,7 @@ class ClaudeComments extends HTMLElement {
     const msg = (by, tm, text) => `<div class="m"><span class="by${AGENT_KINDS.includes(by.kind) ? ` ${by.kind}` : ""}">${escH(by.name)}</span><span class="t">${fmt(tm)}</span><br>${escH(text)}</div>`;
     const refLabel = (c) => {
       const label = this.#el(c.key)?.dataset.commentLabel || c.key;
-      return `${label}：${c.quote ? `「${c.quote.slice(0, 30)}」` : c.pos ? T.point : ""} ${c.text.slice(0, 40)}`;
+      return `${label}：${c.quote ? `「${c.quote.slice(0, 30)}」` : c.anchor?.kind === "pen" ? T.ink : c.pos ? T.point : ""} ${c.text.slice(0, 40)}`;
     };
     const q = t.text.startsWith("質問：");
     return `<div class="task ${t.state}${t.id === this.focusTask ? " focus" : ""}" data-id="${escH(t.id)}">
@@ -752,6 +913,7 @@ class ClaudeComments extends HTMLElement {
     }
     const marks = [...this.$.pins.querySelectorAll(".pin"), ...this.$.badges.querySelectorAll(".badge")]
       .filter((m) => cs.some((c) => m.dataset.id === c.id || (!c.pos && m.dataset.key === c.key)));
+    for (const g of this.$.inks.children) if (cs.some((c) => c.id === g.dataset.id)) marks.push(g);
     marks.forEach((m) => m.classList.add("flash"));
     setTimeout(() => marks.forEach((m) => m.classList.remove("flash")), 1800);
     setTimeout(() => this.place(), 400);
