@@ -125,12 +125,12 @@ class CommentStore:
     def apply(self, op: str, by: dict, **kw) -> dict | None:
         """操作を一つ書き足して，変わったコメント・タスクを返す（消したら None）．"""
         if op not in OPS:
-            raise ValueError(f"知らない操作 {op}")
+            raise ValueError(f"不明な操作です（{op}）")
         ev = {"op": op, "at": time.time(), "by": {"name": str(by.get("name") or "?"), "kind": str(by.get("kind") or "other")}}
         if op == "add":
             text = (kw.get("text") or "").strip()
             if not text or not kw.get("key"):
-                raise ValueError("新しいコメントには場所（key）と本文が要ります")
+                raise ValueError("コメントの位置と本文を指定してください")
             ev |= {"id": uuid.uuid4().hex[:12], "page": str(kw.get("page") or ""), "key": str(kw["key"]), "text": text}
             if kw.get("quote"):
                 ev |= {"quote": str(kw["quote"]), "start": int(kw.get("start") or 0)}
@@ -151,7 +151,7 @@ class CommentStore:
             if op in ("edit", "reply"):
                 ev["text"] = (kw.get("text") or "").strip()
                 if not ev["text"] and not (op == "edit" and kw.get("refs") is not None):
-                    raise ValueError("本文が空です")
+                    raise ValueError("本文を入力してください")
             if op == "edit" and kw.get("i") is not None:
                 ev["i"] = int(kw["i"])  # 返事を直すとき（何番目の返事か）
             if op == "edit" and kw.get("refs") is not None:
@@ -166,7 +166,7 @@ class CommentStore:
                     ev["pos"] = _pos(kw["pos"])
             if op == "state":
                 if kw.get("state") not in STATES:
-                    raise ValueError(f"知らない状態 {kw.get('state')}")
+                    raise ValueError(f"不明な状態です（{kw.get('state')}）")
                 ev["state"] = kw["state"]
                 if kw.get("note"):
                     ev["note"] = str(kw["note"])
@@ -185,7 +185,7 @@ class CommentStore:
                 if c is None:
                     raise KeyError(ev["id"])
                 if op in ("edit", "delete", "anchor") and by.get("kind") not in AGENT_KINDS and _author(c, ev.get("i")) != ev["by"]["name"]:
-                    raise PermissionError("自分の書いたものだけ直せます")
+                    raise PermissionError("自分のコメントのみ編集できます")
             self._write(ev)
             self._mtime = None  # 読み直す（その間にほかのプロセスが書いた分も入る）
             self._load()

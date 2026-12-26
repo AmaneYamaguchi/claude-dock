@@ -24,27 +24,27 @@
 const LOGO = `<svg viewBox="0 0 24 24" fill="#D97757"><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg>`;
 const SEND = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>`;
 const T = {
-  restartAsk: "このアプリ（サーバー）を起動し直しますか？　Claude が返事の最中なら，終わってから起動し直します", restarting: "アプリを起動し直しています…",
-  upd: (u) => `claude-dock の新しい版があります（${u.where}：${u.subject}）`, updAsk: "更新を頼む", updLater: "あとで",
+  restartAsk: "アプリ（サーバー）を再起動しますか？　Claude が応答中の場合は，応答の完了後に再起動します", restarting: "再起動中…",
+  upd: (u) => `claude-dock の更新があります（${u.where}：${u.subject}）`, updAsk: "更新する", updLater: "後で",
   updPrompt: (u) => `claude-dock の新しい版（${u.where}：${u.subject}，${u.rev.slice(0, 7)}）があります．このアプリが使っている claude-dock（submodule など）を新しい main に合わせて．作業中のブランチや未コミットの変更があれば壊さないように進め，迷えば確かめて．合わせたら外側のリポジトリで submodule の版をコミットし，アプリの再起動が要ることを伝えて`,
-  connecting: "つないでいます", thinking: "考えています…", waiting: "待っています", fresh: "新しい会話",
-  waitPerm: "許可を待っています（上のボタンで答えてください）", reconnect: "つなぎ直しています",
-  denied: "この端末からは使えません", deniedMsg: "Claude の欄は，この PC か Tailscale でつないだ端末からだけ使えます．",
-  noServer: "サーバーにつながりませんでした．", sendFail: (s) => `送れませんでした（${s}）`, cut: "返事が途中で終わりました",
-  pick: "会話を選ぶ", appGroup: "アプリの会話", termGroup: "ターミナルなどの会話（読むだけ）",
-  viewing: "ターミナルなどの会話を読んでいます（ここからは送れません）", copy: "写して続ける", back: "戻る",
-  copyTitle: "この会話を写して，アプリの会話として続ける（元の会話は変わりません）", readonly: "この PC で行われた会話を選んで読めます（送ることはできません）",
-  readonlyNow: "読むだけ（送ることはできません）", readFail: "読めませんでした", loading: "読み込んでいます…",
-  perm: "許可の確認", allow: "許可する", always: "いつも許可", deny: "断る", modeLabel: "許可：",
-  answered: { allow: "許可した", always: "いつも許可にした", deny: "断った" },
-  peerOut: (a) => `→ 「${a}」に頼んだこと`, peerIn: (a) => `← 「${a}」からの頼み`, peerBack: (a) => `← 「${a}」からの結果`,
-  noApps: "話しかけられるほかのアプリが動いていません", noMatch: "その名前のアプリはありません",
-  noSkills: "その名前のスキル・コマンドはありません", scope: { project: "この作業場所", user: "利用者", plugin: "プラグイン" },
-  selfMark: "（この欄）", selfTitle: "この欄の Claude に送る（ふつうに送るのと同じ）",
-  peerInUser: (a) => `← 「${a}」の欄から（利用者）`, trace: "経過", traceTitle: "相手のアプリの Claude がこの件でしたこと（発言と使った道具）を見る",
-  traceNone: "経過は見つかりませんでした（相手の会話が切り替わったか，まだ終わっていません）", traceLoading: "読み込んでいます…",
+  connecting: "接続中…", thinking: "処理中…", waiting: "待機中", fresh: "新規チャット",
+  waitPerm: "許可待ち（上のボタンで選択してください）", reconnect: "再接続中…",
+  denied: "この端末からは利用できません", deniedMsg: "Claude の欄は，この PC または Tailscale で接続した端末からのみ利用できます．",
+  noServer: "サーバーに接続できませんでした．", sendFail: (s) => `送信に失敗しました（${s}）`, cut: "応答が中断されました",
+  pick: "チャット履歴", appGroup: "このアプリのチャット", termGroup: "他のチャット（閲覧のみ）",
+  viewing: "他のチャットを閲覧中（ここからは送信できません）", copy: "複製して続ける", back: "戻る",
+  copyTitle: "このチャットを複製し，このアプリのチャットとして続ける（元のチャットは変更されません）", readonly: "この PC で行われたチャットを閲覧できます（送信はできません）",
+  readonlyNow: "閲覧のみ（送信はできません）", readFail: "読み込みに失敗しました", loading: "読み込み中…",
+  perm: "権限の確認", allow: "許可", always: "常に許可", deny: "拒否", modeLabel: "権限：",
+  answered: { allow: "許可済み", always: "常に許可に設定", deny: "拒否済み" },
+  peerOut: (a) => `→ 「${a}」への依頼`, peerIn: (a) => `← 「${a}」からの依頼`, peerBack: (a) => `← 「${a}」からの結果`,
+  noApps: "連携できるアプリがありません", noMatch: "該当するアプリがありません",
+  noSkills: "該当するスキル・コマンドがありません", scope: { project: "プロジェクト", user: "ユーザー", plugin: "プラグイン" },
+  selfMark: "（このチャット）", selfTitle: "このチャットの Claude に送信（通常の送信と同じ）",
+  peerInUser: (a) => `← 「${a}」のチャットから（ユーザー）`, trace: "作業ログ", traceTitle: "相手のアプリの Claude がこの依頼で行ったこと（発言と使用したツール）を表示",
+  traceNone: "作業ログがありません（相手のチャットが切り替わったか，まだ完了していません）", traceLoading: "読み込み中…",
   placeholder: "/ で入力　Enter で送信　Shift+Enter で改行",  // キーボードのある端末
-  placeholderTouch: "Claude への発言",  // スマホ・タブレット（キーの説明は使えない）
+  placeholderTouch: "メッセージを入力",  // スマホ・タブレット（キーの説明は使えない）
 };
 
 const STYLE = `
@@ -291,14 +291,14 @@ class ClaudeDock extends HTMLElement {
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${STYLE}</style>
       <button class="launch" title="Claude と話す" aria-label="Claude と話す">${LOGO}</button>
-      <div class="grip" title="ドラッグで幅を変える（ダブルクリックで元の幅に）"></div>
+      <div class="grip" title="ドラッグで幅を調整（ダブルクリックで元に戻す）"></div>
       <div class="panel">
         <div class="bar">
-          <button class="new" title="新しい会話を始める">+ New</button>
-          <select class="sess" title="アプリの会話を選んで続ける．ターミナルなどの会話は読むだけ（写して続けることはできる）"><option value="">${T.pick}</option></select>
-          <select class="mode" title="許可の確かめ方（Shift+Tab）"></select>
+          <button class="new" title="新規チャットを開始">+ New</button>
+          <select class="sess" title="このアプリのチャットを選んで再開．他のチャットは閲覧のみ（複製して続けることはできます）"><option value="">${T.pick}</option></select>
+          <select class="mode" title="権限モード（Shift+Tab）"></select>
           <span class="grow"></span>
-          <button class="rs" title="アプリを起動し直す（Claude の返事の最中なら終わってから）" aria-label="再起動">↻</button>
+          <button class="rs" title="アプリを再起動（Claude の応答中は完了後に再起動）" aria-label="再起動">↻</button>
           <button class="x" title="閉じる" aria-label="閉じる">×</button>
         </div>
         <div class="view" hidden><span>${T.viewing}</span><button class="copy" title="${T.copyTitle}">${T.copy}</button><button class="back">${T.back}</button></div>
@@ -717,7 +717,7 @@ class ClaudeDock extends HTMLElement {
     this.shadowRoot.querySelector(".stop")?.remove();
     const us = this.$.log.querySelectorAll(".u");
     if (!this.s.busy || !us.length) return;
-    us[us.length - 1].insertAdjacentHTML("beforeend", `<button class="stop" title="今の返事を止める（Esc）" aria-label="止める"><svg viewBox="0 0 10 10"><rect width="10" height="10" rx="1.5" fill="currentColor"/></svg></button>`);
+    us[us.length - 1].insertAdjacentHTML("beforeend", `<button class="stop" title="応答を停止（Esc）" aria-label="停止"><svg viewBox="0 0 10 10"><rect width="10" height="10" rx="1.5" fill="currentColor"/></svg></button>`);
   }
 
   #endReplay() {

@@ -141,7 +141,7 @@ def test_serve_request(tmp_path, monkeypatch):
     _run(b, b._peer_request({"from": "論文", "id": "r2", "text": "次の頼み", "depth": 1}))
     assert len(sent) == 1 and peers.parse(sent[0])[1]["id"] == "r1"  # 二つ目は会話が空くまで待つ
     assert shown[0]["kind"] == "peer_in" and shown[0]["text"] == "図 2 を直して"  # 欄には会話につないだ後に出す
-    assert any("頼みが届きました" in (it.get("text") or "") for _, it, _ in b.items)
+    assert any("依頼が届きました" in (it.get("text") or "") for _, it, _ in b.items)
     b.turn_text = "直した"
     b.busy = False
     _run(b, b._turn_done(False))
