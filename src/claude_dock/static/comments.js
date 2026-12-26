@@ -28,20 +28,20 @@
 // 位置は CSS で外から変えられる（claude-comments { left: auto; right: 16px } など．既定は左下）
 
 const T = {
-  mode: "コメント", modeOn: "コメント中", modeTitle: "押してから，コメントを付けたい所を押す（Esc で抜ける）．Ctrl+Alt+M でも入る（文字を選んでいればそこに書く）",
-  collect: (n) => `回収 ${n}`, collectTitle: "Claude にコメントを回収してもらう（回収待ちの数）",
-  ask: "コメントを回収して", sel: "選んだ文字にコメント（Ctrl+Alt+M）",
-  newPh: "コメント（Enter で付ける．改行は Shift+Enter）", replyPh: "返事（Enter で送る）",
-  states: { open: "未回収", review: "確認待ち", done: "済み" },
-  done: "済みにする", reopen: "開き直す", edit: "直す", del: "消す", close: "閉じる", delAsk: "このコメントを消しますか？",
-  fail: (s) => `書けませんでした（${s}）`, noDock: "Claude の欄が見つかりません",
-  askName: "コメントに付ける名前を入れてください", guest: "共著者",
-  tasks: (n) => `タスク ${n}`, tasksTitle: "Claude がコメントを束ねたタスクの一覧（タスクシート）", sheet: "タスクシート", task: "タスク", allTasks: "一覧へ",
-  noTasks: "タスクはまだありません（「回収」で Claude がコメントをタスクに束ねます）", doneTasks: (n) => `済み ${n}`,
-  taskStates: { open: "未対応", review: "確認待ち", done: "済み" }, question: "質問", bundled: (n) => `→ タスク ${n}`,
-  point: "場所を指したコメント", check: "済みにする",
-  pen: "ペン", penOn: "ペン中", penTitle: "図の上をなぞって手書きのコメントを付ける（Esc で抜ける）", ink: "手書き",
-  inkAdd: "付ける", inkUndo: "1 本戻す", inkDefault: "（手書き）", color: "色を変える",
+  mode: "コメント", modeOn: "コメントモード", modeTitle: "コメントを付ける位置をクリック（Esc で終了）．Ctrl+Alt+M でも開始（文字を選択中ならそこにコメント）",
+  collect: (n) => `回収 ${n}`, collectTitle: "Claude にコメントを回収させる（未回収の件数）",
+  ask: "コメントを回収して", sel: "選択した文字にコメント（Ctrl+Alt+M）",
+  newPh: "コメント（Enter で追加，Shift+Enter で改行）", replyPh: "返信（Enter で送信）",
+  states: { open: "未回収", review: "確認待ち", done: "対応済" },
+  done: "対応済にする", reopen: "再開", edit: "編集", del: "削除", close: "閉じる", delAsk: "このコメントを削除しますか？",
+  fail: (s) => `保存に失敗しました（${s}）`, noDock: "Claude のチャットを開けません",
+  askName: "表示名を入力してください", guest: "共著者",
+  tasks: (n) => `タスク ${n}`, tasksTitle: "Claude がコメントをまとめたタスクの一覧（タスクシート）", sheet: "タスクシート", task: "タスク", allTasks: "一覧へ",
+  noTasks: "タスクはありません（「回収」で Claude がコメントをタスクにまとめます）", doneTasks: (n) => `対応済 ${n}`,
+  taskStates: { open: "未対応", review: "確認待ち", done: "対応済" }, question: "質問", bundled: (n) => `→ タスク ${n}`,
+  point: "位置を指定したコメント", check: "対応済にする",
+  pen: "ペン", penOn: "ペンモード", penTitle: "図の上をなぞってペンでコメント（Esc で終了）", ink: "ペン",
+  inkAdd: "追加", inkUndo: "元に戻す", inkDefault: "（手書き）", color: "色を変更",
 };
 const INK = ["#e11d48", "#2563eb", "#16a34a", "#111827"];  // 赤・青・緑・黒
 export const PEN_ICON = `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>`;

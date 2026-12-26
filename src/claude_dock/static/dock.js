@@ -51,28 +51,28 @@ async function shrinkImage(file) {
 const CLIP = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`;
 const SEND = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>`;
 const T = {
-  restartAsk: "このアプリ（サーバー）を起動し直しますか？　Claude が返事の最中なら，終わってから起動し直します", restarting: "アプリを起動し直しています…",
-  upd: (u) => `claude-dock の新しい版があります（${u.where}：${u.subject}）`, updAsk: "更新を頼む", updLater: "あとで",
+  restartAsk: "アプリ（サーバー）を再起動しますか？　Claude が応答中の場合は，応答の完了後に再起動します", restarting: "再起動中…",
+  upd: (u) => `claude-dock の更新があります（${u.where}：${u.subject}）`, updAsk: "更新する", updLater: "後で",
   updPrompt: (u) => `claude-dock の新しい版（${u.where}：${u.subject}，${u.rev.slice(0, 7)}）があります．このアプリが使っている claude-dock（submodule など）を新しい main に合わせて．作業中のブランチや未コミットの変更があれば壊さないように進め，迷えば確かめて．合わせたら外側のリポジトリで submodule の版をコミットし，アプリの再起動が要ることを伝えて`,
-  connecting: "つないでいます", thinking: "考えています…", waiting: "待っています", fresh: "新しい会話",
-  waitPerm: "許可を待っています（上のボタンで答えてください）", reconnect: "つなぎ直しています",
-  denied: "この端末からは使えません", deniedMsg: "Claude の欄は，この PC か Tailscale でつないだ端末からだけ使えます．",
-  noServer: "サーバーにつながりませんでした．", sendFail: (s) => `送れませんでした（${s}）`, cut: "返事が途中で終わりました",
-  pick: "会話を選ぶ", appGroup: "アプリの会話", termGroup: "ターミナルなどの会話（読むだけ）",
-  viewing: "ターミナルなどの会話を読んでいます（ここからは送れません）", copy: "写して続ける", back: "戻る",
-  attTitle: "画像を添える（入力欄に貼る・欄に落とすのでも添えられます）", attRemove: "外す", attImage: "［画像］",
-  copyTitle: "この会話を写して，アプリの会話として続ける（元の会話は変わりません）", readonly: "この PC で行われた会話を選んで読めます（送ることはできません）",
-  readonlyNow: "読むだけ（送ることはできません）", readFail: "読めませんでした", loading: "読み込んでいます…",
-  perm: "許可の確認", allow: "許可する", always: "いつも許可", deny: "断る", modeLabel: "許可：",
-  answered: { allow: "許可した", always: "いつも許可にした", deny: "断った" },
-  peerOut: (a) => `→ 「${a}」に頼んだこと`, peerIn: (a) => `← 「${a}」からの頼み`, peerBack: (a) => `← 「${a}」からの結果`,
-  noApps: "話しかけられるほかのアプリが動いていません", noMatch: "その名前のアプリはありません",
-  noSkills: "その名前のスキル・コマンドはありません", scope: { project: "この作業場所", user: "利用者", plugin: "プラグイン" },
-  selfMark: "（この欄）", selfTitle: "この欄の Claude に送る（ふつうに送るのと同じ）",
-  peerInUser: (a) => `← 「${a}」の欄から（利用者）`, trace: "経過", traceTitle: "相手のアプリの Claude がこの件でしたこと（発言と使った道具）を見る",
-  traceNone: "経過は見つかりませんでした（相手の会話が切り替わったか，まだ終わっていません）", traceLoading: "読み込んでいます…",
+  connecting: "接続中…", thinking: "処理中…", waiting: "待機中", fresh: "新規チャット",
+  waitPerm: "許可待ち（上のボタンで選択してください）", reconnect: "再接続中…",
+  denied: "この端末からは利用できません", deniedMsg: "Claude の欄は，この PC または Tailscale で接続した端末からのみ利用できます．",
+  noServer: "サーバーに接続できませんでした．", sendFail: (s) => `送信に失敗しました（${s}）`, cut: "応答が中断されました",
+  pick: "チャット履歴", appGroup: "このアプリのチャット", termGroup: "他のチャット（閲覧のみ）",
+  viewing: "他のチャットを閲覧中（ここからは送信できません）", copy: "複製して続ける", back: "戻る",
+  attTitle: "画像を添付（入力欄への貼り付け・ドロップでも添付できます）", attRemove: "削除", attImage: "［画像］",
+  copyTitle: "このチャットを複製し，このアプリのチャットとして続ける（元のチャットは変更されません）", readonly: "この PC で行われたチャットを閲覧できます（送信はできません）",
+  readonlyNow: "閲覧のみ（送信はできません）", readFail: "読み込みに失敗しました", loading: "読み込み中…",
+  perm: "権限の確認", allow: "許可", always: "常に許可", deny: "拒否", modeLabel: "権限：",
+  answered: { allow: "許可済み", always: "常に許可に設定", deny: "拒否済み" },
+  peerOut: (a) => `→ 「${a}」への依頼`, peerIn: (a) => `← 「${a}」からの依頼`, peerBack: (a) => `← 「${a}」からの結果`,
+  noApps: "連携できるアプリがありません", noMatch: "該当するアプリがありません",
+  noSkills: "該当するスキル・コマンドがありません", scope: { project: "プロジェクト", user: "ユーザー", plugin: "プラグイン" },
+  selfMark: "（このチャット）", selfTitle: "このチャットの Claude に送信（通常の送信と同じ）",
+  peerInUser: (a) => `← 「${a}」のチャットから（ユーザー）`, trace: "作業ログ", traceTitle: "相手のアプリの Claude がこの依頼で行ったこと（発言と使用したツール）を表示",
+  traceNone: "作業ログがありません（相手のチャットが切り替わったか，まだ完了していません）", traceLoading: "読み込み中…",
   placeholder: "/ で入力　Enter で送信　Shift+Enter で改行",  // キーボードのある端末
-  placeholderTouch: "Claude への発言",  // スマホ・タブレット（キーの説明は使えない）
+  placeholderTouch: "メッセージを入力",  // スマホ・タブレット（キーの説明は使えない）
 };
 
 const STYLE = `
@@ -360,14 +360,14 @@ class ClaudeDock extends HTMLElement {
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${STYLE}</style>
       <button class="launch" title="Claude と話す" aria-label="Claude と話す">${LOGO}</button>
-      <div class="grip" title="ドラッグで幅を変える（ダブルクリックで元の幅に）"></div>
+      <div class="grip" title="ドラッグで幅を調整（ダブルクリックで元に戻す）"></div>
       <div class="panel">
         <div class="bar">
-          <button class="new" title="新しい会話を始める">+ New</button>
-          <select class="sess" title="アプリの会話を選んで続ける．ターミナルなどの会話は読むだけ（写して続けることはできる）"><option value="">${T.pick}</option></select>
-          <select class="mode" title="許可の確かめ方（Shift+Tab）"></select>
+          <button class="new" title="新規チャットを開始">+ New</button>
+          <select class="sess" title="このアプリのチャットを選んで再開．他のチャットは閲覧のみ（複製して続けることはできます）"><option value="">${T.pick}</option></select>
+          <select class="mode" title="権限モード（Shift+Tab）"></select>
           <span class="grow"></span>
-          <button class="rs" title="アプリを起動し直す（Claude の返事の最中なら終わってから）" aria-label="再起動">↻</button>
+          <button class="rs" title="アプリを再起動（Claude の応答中は完了後に再起動）" aria-label="再起動">↻</button>
           <button class="x" title="閉じる" aria-label="閉じる">−</button>
         </div>
         <div class="view" hidden><span>${T.viewing}</span><button class="copy" title="${T.copyTitle}">${T.copy}</button><button class="back">${T.back}</button></div>
@@ -815,7 +815,7 @@ class ClaudeDock extends HTMLElement {
     this.shadowRoot.querySelector(".stop")?.remove();
     const us = this.$.log.querySelectorAll(".u");
     if (!this.s.busy || !us.length) return;
-    us[us.length - 1].insertAdjacentHTML("beforeend", `<button class="stop" title="今の返事を止める（Esc）" aria-label="止める"><svg viewBox="0 0 10 10"><rect width="10" height="10" rx="1.5" fill="currentColor"/></svg></button>`);
+    us[us.length - 1].insertAdjacentHTML("beforeend", `<button class="stop" title="応答を停止（Esc）" aria-label="停止"><svg viewBox="0 0 10 10"><rect width="10" height="10" rx="1.5" fill="currentColor"/></svg></button>`);
   }
 
   #endReplay() {

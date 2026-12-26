@@ -463,7 +463,7 @@ class Chat:
             for m in get_session_messages(resume, directory=self.cwd):
                 for item in self._history_items(m):
                     self.emit(item)
-            self.emit({"kind": "notice", "text": "ターミナルの会話を写しました．ここからはアプリの会話として続きます（元の会話は変わりません）"
+            self.emit({"kind": "notice", "text": "ターミナルのチャットを複製しました．以降はこのアプリのチャットとして続きます（元のチャットは変更されません）"
                        if fork else "この会話の続きです"})
         self.emit(self.state(), keep=False)
 
@@ -481,7 +481,7 @@ class Chat:
         for m in msgs:
             for item in self._history_items(m):
                 self.emit(item)
-        self.emit({"kind": "notice", "text": "前の会話の続きです．送るとこの会話に書き足します（+ New で新しい会話）"})
+        self.emit({"kind": "notice", "text": "前回のチャットの続きです．送信するとこのチャットに追加されます（+ New で新規チャット）"})
         self.emit(self.state(), keep=False)
 
     async def stop(self) -> None:
@@ -597,13 +597,13 @@ class Chat:
         if not self.config.auto_resume:
             return
         if lim.get("spend"):  # 月の支払いの上限は時刻では解けない：知らせるだけ
-            self.emit({"kind": "notice", "text": "利用の上限（月の支払い）で止まりました．自動では再開しません"})
+            self.emit({"kind": "notice", "text": "利用上限（月額の支払い）に達したため停止しました．自動では再開しません"})
             return
         at = limit.resume_at(lim.get("reset"))
         if self._resume_task and not self._resume_task.done():
             self._resume_task.cancel()
         self._resume_task = self.loop.create_task(self._resume_later(at))
-        self.emit({"kind": "notice", "text": f"利用の上限で止まりました．{limit.fmt(at)} に自動で再開します"})
+        self.emit({"kind": "notice", "text": f"利用上限に達したため停止しました．{limit.fmt(at)} に自動で再開します"})
 
     async def _resume_later(self, at: float) -> None:
         import time as _time
@@ -615,7 +615,7 @@ class Chat:
             return
         if self.busy:  # 人が先に動かしている
             return
-        self.emit({"kind": "notice", "text": "利用の上限が解ける時刻になったので，止まっていた作業を再開します"})
+        self.emit({"kind": "notice", "text": "利用上限が解除されたため，停止していた作業を再開します"})
         await self._send(limit.RESUME_PROMPT, show={"kind": "user", "blocks": [{"type": "text", "text": limit.RESUME_PROMPT}]})
 
     def _lose(self, why: str) -> None:
@@ -681,7 +681,7 @@ class Chat:
             if sid == (self.session_id or self.lost) and self.client:
                 return  # 今の会話
             if not await asyncio.to_thread(self.is_app, sid):
-                self.emit({"kind": "error", "text": "ターミナルの会話はアプリからは続けられません（読むか，写して続けてください）"})
+                self.emit({"kind": "error", "text": "ターミナルのチャットはこのアプリから再開できません（閲覧するか，複製して続けてください）"})
                 return
             if sid in live_sessions():
                 self.emit({"kind": "error", "text": self._elsewhere()})
@@ -749,7 +749,7 @@ class Chat:
         """返事の最中なら終わってから，そうでなければすぐに起動し直す．"""
         if self.busy:
             self.restart_pending = True
-            self.emit({"kind": "notice", "text": "今の返事が終わったら，アプリを起動し直します"})
+            self.emit({"kind": "notice", "text": "現在の応答の完了後に，アプリを再起動します"})
             return
         self._restart_now()
 
@@ -762,14 +762,14 @@ class Chat:
             try:
                 self.config.on_restart()
             except Exception as e:  # noqa: BLE001  保存に失敗しても起動し直す（知らせだけ）
-                self.emit({"kind": "error", "text": f"起動し直す前の片付けに失敗：{e}"})
+                self.emit({"kind": "error", "text": f"再起動前の終了処理に失敗しました：{e}"})
         argv = list(getattr(sys, "orig_argv", None) or [sys.executable, *sys.argv])
 
         def go():
             try:
                 os.execv(sys.executable, [sys.executable, *argv[1:]])
             except OSError as e:
-                self.emit({"kind": "error", "text": f"起動し直せなかった：{e}（ターミナルから起動し直してください）"})
+                self.emit({"kind": "error", "text": f"再起動に失敗しました：{e}（ターミナルから再起動してください）"})
 
         threading.Timer(0.8, go).start()  # 画面に「起動し直す」が届いてから
 
@@ -818,7 +818,7 @@ class Chat:
         if not body:
             return
         if not target or app == self.config.peer_name:
-            self.emit({"kind": "error", "text": f"「{app}」というアプリは動いていません"})
+            self.emit({"kind": "error", "text": f"「{app}」は起動していません"})
             return
         if target.get("relay"):  # 中継の相手：この欄の Claude が文脈をまとめて渡す（利用者が説明し直さなくて済むように）
             text = (f"（利用者が @{app} で「{app}」への頼みを書いた．「{app}」は中継の相手で，この会話を見られない．"
@@ -834,7 +834,7 @@ class Chat:
                                     {"from": self.config.peer_name, "id": rid, "text": body, "depth": 1, "user": True, **self._back_info()})
         except Exception as e:  # noqa: BLE001
             self.mentions.pop(rid, None)
-            self.emit({"kind": "error", "text": f"「{app}」に送れませんでした：{e}"})
+            self.emit({"kind": "error", "text": f"「{app}」への送信に失敗しました：{e}"})
 
     def _back_info(self) -> dict:
         """頼みに添える，結果の返し先（ほかの PC の相手が使う．同じ PC の相手は一覧から引く）．"""
@@ -857,7 +857,7 @@ class Chat:
             return
         self.inbox.append({"kind": "request", "from": sender, "id": rid, "text": body, "depth": depth, "user": user})
         if self.busy:
-            self.emit({"kind": "notice", "text": f"「{sender}」から頼みが届きました（今の返事が終わったら応えます）"})
+            self.emit({"kind": "notice", "text": f"「{sender}」から依頼が届きました（現在の応答の完了後に対応します）"})
         await self._drain()
 
     async def _peer_result(self, data: dict) -> None:
@@ -912,7 +912,7 @@ class Chat:
         try:
             await asyncio.to_thread(peers.post, target, "/claude-dock/api/peer-result",
                                     {"from": self.config.peer_name, "id": rid, "text": body})
-            self.emit({"kind": "notice", "text": f"→ 「{app}」に結果を返しました"})
+            self.emit({"kind": "notice", "text": f"→ 「{app}」に結果を返信しました"})
         except Exception as e:  # noqa: BLE001
             self.emit({"kind": "error", "text": f"「{app}」に結果を返せなかった：{e}"})
 
