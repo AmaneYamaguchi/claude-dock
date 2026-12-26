@@ -68,12 +68,13 @@ button { font: inherit; cursor: pointer; border: 1px solid var(--dock-line); bac
 button:hover { background: #f0f0ec; }
 button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 [hidden] { display: none !important; }
-.bar { display: flex; gap: 4px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--dock-line); background: var(--dock-bar); flex-wrap: wrap; }
+.bar { position: relative; display: flex; gap: 4px; align-items: center; padding: 6px 40px 6px 8px; border-bottom: 1px solid var(--dock-line); background: var(--dock-bar); flex-wrap: wrap; }
+.bar .mode { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; white-space: nowrap; cursor: pointer; user-select: none; }
 .bar button { width: 4.5em; font-size: 13px; }
 .bar select { font: inherit; font-size: 12px; }
 .bar .sess { width: 9em; }
 .bar .grow { flex: 1; }
-.bar .x { width: 26px; height: 24px; padding: 0; line-height: 1; }
+.bar .x { position: absolute; top: 6px; right: 8px; width: 26px; height: 24px; padding: 0; line-height: 1; }  /* いつも右上 */
 /* ターミナルなどの会話を読んでいる間の帯 */
 .view { display: flex; gap: 6px; align-items: center; padding: 5px 8px; background: #fffbeb; border-bottom: 1px solid #f59e0b; font-size: 12px; color: #92400e; }
 .view span { flex: 1; }
@@ -168,10 +169,13 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 /* 左の縁：ドラッグで幅を変える */
 .grip { display: none; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; z-index: 25; cursor: col-resize; touch-action: none; }
 :host([open]) .grip { display: block; }
+.vgrip { display: none; position: absolute; left: 0; right: 0; top: 0; height: 6px; z-index: 26; cursor: row-resize; touch-action: none; }
+:host([overlay][open]) .vgrip { display: block; }
+.vgrip:hover, .vgrip.drag { background: color-mix(in srgb, var(--dock-accent) 40%, transparent); }
 .grip:hover, .grip.drag { background: color-mix(in srgb, var(--dock-accent) 40%, transparent); }
 :host(.resizing) { user-select: none; }
 /* 重ねるとき：右下に浮かべ，背景を半透明にして下の画面が透けて見えるようにする */
-:host([overlay][open]) { position: fixed; right: 12px; bottom: 12px; height: min(72vh, 680px); z-index: 10;
+:host([overlay][open]) { position: fixed; right: 12px; bottom: 12px; height: var(--dock-height, min(72vh, 680px)); z-index: 10;
   border: 1px solid rgba(0,0,0,.12); border-radius: 12px; overflow: hidden; background: rgba(255,255,255,.3);
   -webkit-backdrop-filter: blur(1.5px); backdrop-filter: blur(1.5px); box-shadow: 0 6px 24px rgba(0,0,0,.14); }
 :host([overlay]) .bar { background: rgba(239,239,235,.45); }
@@ -292,13 +296,13 @@ class ClaudeDock extends HTMLElement {
     root.innerHTML = `<style>${STYLE}</style>
       <button class="launch" title="Claude と話す" aria-label="Claude と話す">${LOGO}</button>
       <div class="grip" title="ドラッグで幅を調整（ダブルクリックで元に戻す）"></div>
+      <div class="vgrip" title="ドラッグで高さを調整（ダブルクリックで元に戻す）"></div>
       <div class="panel">
         <div class="bar">
           <button class="new" title="新規チャットを開始">+ New</button>
           <select class="sess" title="このアプリのチャットを選んで再開．他のチャットは閲覧のみ（複製して続けることはできます）"><option value="">${T.pick}</option></select>
-          <select class="mode" title="権限モード（Shift+Tab）"></select>
+          <label class="mode" title="自動モード：危なそうな操作だけ確認する（オフにすると毎回確認．Shift+Tab）"><input type="checkbox"> 自動モード</label>
           <span class="grow"></span>
-          <button class="rs" title="アプリを再起動（Claude の応答中は完了後に再起動）" aria-label="再起動">↻</button>
           <button class="x" title="閉じる" aria-label="閉じる">×</button>
         </div>
         <div class="view" hidden><span>${T.viewing}</span><button class="copy" title="${T.copyTitle}">${T.copy}</button><button class="back">${T.back}</button></div>
@@ -313,12 +317,11 @@ class ClaudeDock extends HTMLElement {
       </div>`;
     this.dataset.loading = T.loading;
     const q = (s) => root.querySelector(s);
-    this.$ = { log: q(".log"), stat: q(".stat"), text: q("textarea"), send: q(".send"), sess: q(".sess"), mode: q(".mode"), panel: q(".panel"), neu: q(".new"), view: q(".view"), copy: q(".copy"), mention: q(".mention"), upd: q(".upd") };
+    this.$ = { log: q(".log"), stat: q(".stat"), text: q("textarea"), send: q(".send"), sess: q(".sess"), mode: q(".mode input"), panel: q(".panel"), neu: q(".new"), view: q(".view"), copy: q(".copy"), mention: q(".mention"), upd: q(".upd") };
     q(".upd-ask").addEventListener("click", () => { const u = this.s.update; if (!u) return; this.#dismissUpdate(u); this.#post({ kind: "prompt", text: T.updPrompt(u), page: this.#page() }); });
     q(".upd-later").addEventListener("click", () => { if (this.s.update) this.#dismissUpdate(this.s.update); });
     q(".launch").addEventListener("click", () => this.open());
     q(".x").addEventListener("click", () => this.close());
-    q(".rs").addEventListener("click", () => { if (confirm(T.restartAsk)) this.#post({ kind: "restart" }); });
     this.$.send.addEventListener("click", () => this.#sendInput());
     this.$.text.addEventListener("keydown", (e) => this.#key(e));
     this.$.text.addEventListener("input", () => this.#fit());
@@ -334,10 +337,14 @@ class ClaudeDock extends HTMLElement {
     this.$.neu.addEventListener("click", () => { this.#leaveView(); this.#post({ kind: "new" }); });  // 今の会話は「会話を選ぶ」から開ける
     this.$.copy.addEventListener("click", () => { const id = this.s.viewing; this.#leaveView(); this.#post({ kind: "copy", id }); });
     q(".back").addEventListener("click", () => this.#leaveView());
-    this.$.mode.addEventListener("change", (e) => this.#post({ kind: "mode", mode: e.target.value }));
+    this.$.mode.addEventListener("change", (e) => this.#post({ kind: "mode", mode: e.target.checked ? "auto" : "default" }));
     this.$.sess.addEventListener("change", (e) => this.#pickSession(e.target.value));
     this.#grip(q(".grip"));
+    this.#vgrip(q(".vgrip"));
   }
+
+  // アプリの再起動（ボタンは各アプリの上段に置く．claude-dock の中には置かない）
+  restart() { if (confirm(T.restartAsk)) this.#post({ kind: "restart" }); }
 
   // 左の縁をドラッグして幅を変える（ポインタを捕まえるので，下の iframe の上を通っても途切れない）
   #grip(g) {
@@ -361,6 +368,35 @@ class ClaudeDock extends HTMLElement {
     g.addEventListener("pointerup", end);
     g.addEventListener("pointercancel", end);
     g.addEventListener("dblclick", () => { this.style.removeProperty("--dock-width"); this.#store("width", null); });
+  }
+
+  // 重ねるとき：上の縁をドラッグして高さを変える
+  // （今後：上端まで引き上げたら，浮かぶ窓をやめて右側にそろえる表示へ切り替える予定）
+  #vgrip(g) {
+    let y0 = 0, h0 = 0;
+    const move = (e) => this.#setHeight(h0 + (y0 - e.clientY));
+    g.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      y0 = e.clientY; h0 = this.getBoundingClientRect().height;
+      g.setPointerCapture(e.pointerId);
+      g.classList.add("drag"); this.classList.add("resizing");
+      g.addEventListener("pointermove", move);
+    });
+    const end = () => {
+      if (!g.classList.contains("drag")) return;
+      g.removeEventListener("pointermove", move);
+      g.classList.remove("drag"); this.classList.remove("resizing");
+      this.#store("height", Math.round(this.getBoundingClientRect().height));
+    };
+    g.addEventListener("pointerup", end);
+    g.addEventListener("pointercancel", end);
+    g.addEventListener("dblclick", () => { this.style.removeProperty("--dock-height"); this.#store("height", null); });
+  }
+
+  #setHeight(h) {
+    const max = window.innerHeight - 24;  // 上下に少し余白
+    this.style.setProperty("--dock-height", `${Math.round(Math.min(max, Math.max(240, h)))}px`);
   }
 
   #setWidth(w) {
@@ -391,6 +427,8 @@ class ClaudeDock extends HTMLElement {
     this.#placeholder();
     const w = this.#store("width");
     if (typeof w === "number") this.#setWidth(w);
+    const h = this.#store("height");
+    if (typeof h === "number") this.#setHeight(h);
     if (this.#store("chat") && !this.isOpen) this.open();
   }
 
@@ -739,7 +777,7 @@ class ClaudeDock extends HTMLElement {
       s.busy = it.busy;
       s.state = it.busy ? T.thinking : (it.session ? T.waiting : T.fresh);
       this.#stat(box.querySelector(".p:not(.done)") ? T.waitPerm : s.state, it.busy);
-      this.$.mode.innerHTML = Object.entries(it.modes || {}).map(([v, t]) => `<option value="${v}"${v === it.mode ? " selected" : ""}>${T.modeLabel}${escH(t)}</option>`).join("");
+      this.$.mode.checked = it.mode === "auto";
       this.#placeStop();
       this.#showUpdate(it.update);
       return;
@@ -876,8 +914,7 @@ class ClaudeDock extends HTMLElement {
     if (e.key === "Escape" && s.busy) { e.preventDefault(); this.#post({ kind: "interrupt" }); return; }
     if (e.key === "Tab" && e.shiftKey) {
       e.preventDefault();
-      const opts = [...this.$.mode.options].map((o) => o.value);
-      if (opts.length) this.#post({ kind: "mode", mode: opts[(opts.indexOf(this.$.mode.value) + 1) % opts.length] });
+      this.#post({ kind: "mode", mode: this.$.mode.checked ? "default" : "auto" });
       return;
     }
     const hist = this.#store("chatHist") || [];
