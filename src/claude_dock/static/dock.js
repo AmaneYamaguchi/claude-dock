@@ -103,6 +103,8 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 .bar .sess { width: 9em; }
 .bar .grow { flex: 1; }
 .bar .x { position: absolute; top: 6px; right: 8px; width: 26px; height: 24px; padding: 0; line-height: 1; }  /* いつも右上 */
+.bar .x { background: #c62828; color: #fff; border-color: #c62828; font-weight: 700; }  /* 閉じるは赤地に白 */
+.bar .x:hover { background: #a31f1f; border-color: #a31f1f; }
 /* ターミナルなどの会話を読んでいる間の帯 */
 .view { display: flex; gap: 6px; align-items: center; padding: 5px 8px; background: #fffbeb; border-bottom: 1px solid #f59e0b; font-size: 12px; color: #92400e; }
 .view span { flex: 1; }
