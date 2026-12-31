@@ -19,7 +19,7 @@
 //   dock.watchKeys(document)                   その文書で「/」を押すと欄を開いて入力欄へ移る（自分の document は自動．
 //                                              同じオリジンの iframe の中の文書は，アプリが読み込んだときに渡す）
 // 幅：欄の左の縁をドラッグで変えられる（storage-key ごとに覚える．縁をダブルクリックで元に戻す）
-// サイドモード（overlay のとき）：上の縁を画面の上端まで引き上げるか，上段の「⇥」で，浮かぶ窓をやめて右にそろえる（本文と重ねない）．
+// サイドモード（overlay のとき）：上の縁を --dock-side-top（アプリの上段の下の縁）まで引き上げるか，上段の「⇥」で，浮かぶ窓をやめて右にそろえる（本文と重ねない）．
 //   もう一度「⇥」か，上の縁を下へ引くと浮かぶ窓に戻る（storage-key ごとに覚える）．上端の位置は --dock-side-top（既定 0）．
 //   そのあいだ <html> に --claude-dock-side（欄の幅．それ以外は 0px）を置き，"dock-layout"（detail: {side, width}）を出す．
 //   アプリは .main { margin-right: var(--claude-dock-side, 0px) } のようにして本文を欄の左に収める
@@ -401,6 +401,7 @@ class ClaudeDock extends HTMLElement {
         return;
       }
       this.#setHeight(h0 + (y0 - e.clientY));
+      if (this.getBoundingClientRect().top <= this.#sideTop() + 4) { this.setSide(true); y0 = e.clientY; }  // アプリの上段の下の縁まで引き上げた
     };
     g.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
@@ -415,7 +416,6 @@ class ClaudeDock extends HTMLElement {
       g.removeEventListener("pointermove", move);
       g.classList.remove("drag"); this.classList.remove("resizing");
       if (this.side) return;
-      if (this.getBoundingClientRect().top <= 16) { this.setSide(true); return; }  // 上端まで引き上げた
       this.#store("height", Math.round(this.getBoundingClientRect().height));
     };
     g.addEventListener("pointerup", end);
@@ -423,8 +423,11 @@ class ClaudeDock extends HTMLElement {
     g.addEventListener("dblclick", () => { this.style.removeProperty("--dock-height"); this.#store("height", null); });
   }
 
+  // サイドモードの上端（--dock-side-top．アプリの上段の下の縁）．引き上げてここに届いたらサイドモード
+  #sideTop() { return parseFloat(getComputedStyle(this).getPropertyValue("--dock-side-top")) || 0; }
+
   #setHeight(h) {
-    const max = window.innerHeight - 24;  // 上下に少し余白
+    const max = window.innerHeight - 12 - Math.max(0, this.#sideTop() - 4);  // 上段より上には伸ばさない（そこでサイドモードに切り替わる）
     this.style.setProperty("--dock-height", `${Math.round(Math.min(max, Math.max(240, h)))}px`);
   }
 
