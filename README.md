@@ -90,6 +90,9 @@ register(CONFIG, port)  # サーバーを起動したときに一覧に載せる
   （または環境変数 `CLAUDE_DOCK_REMOTES` にカンマ区切り）を書くと，その PC のアプリが「名前@ホスト」として一覧に出る．
   一覧（`GET /claude-dock/api/peer-apps`）と頼みは，この PC か同じ Tailscale の利用者の端末（`tailscale whois`）からだけ受ける．
   結果は頼みに添えた返し先へ返すので，片方の PC に書くだけで往復できる．相手のアプリは Tailscale から届くアドレスで待ち受けていること
+- 名簿：`~/.config/claude-dock/directory.json` に `{"apps": {"<登録名>": {"call": "呼び方", "old": ["前の呼び方"], "allow": true}}}` と書くと，
+  呼び方と，呼んでよいアプリを 1 か所で決められる（`claude_dock.directory`．起動し直さなくても効く）．名簿があるときは，`allow` が true のアプリだけを呼べる．
+  隣の `icons.json`（登録名 → data: の URL）にアイコンがあれば，吹き出しとブラウザのタブの両方に使う．書くのはアプリのハブ（app-hub）
 - 中継の相手：claude-dock の外にいる相手（ほかのエージェントなど）も，命令を一つ書けば一覧に出て，@ や ask_app で頼める．
   `~/.config/claude-dock/relays.json`（または環境変数 `CLAUDE_DOCK_RELAYS` にその場所）に
   `{"relays": [{"name": "相手", "command": ["python", "/path/to/relay.py"], "note": "相手の説明"}]}` と書く．

@@ -23,6 +23,7 @@
 - POST /api/chat              画面からの操作（prompt・answer・interrupt・mode・new・resume・copy）
 - GET  /claude-dock/comments.js  コメントの部品（<claude-comments>）
 - GET  /claude-dock/api/comments?page=&rev=  コメントの一覧（rev が今と同じなら {"same": true} だけ返す）．DockConfig.comments を有効にしたときだけ
+- GET  /claude-dock/api/icon?id=     名簿（claude_dock.directory）で決めたアプリのアイコン
 - POST /claude-dock/api/peer         ほかのアプリの Claude からの頼み（この PC か同じ Tailscale の利用者の端末から，合言葉 X-Dock-Token が合うときだけ）
 - GET  /claude-dock/api/peer-apps    この PC で動いているアプリの一覧（ほかの PC のアプリが聞く．同じ Tailscale の利用者の端末からだけ）
 - POST /claude-dock/api/peer-result  頼んだことの結果（同じ）
@@ -50,6 +51,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from claude_dock import directory
 from claude_dock.comments import CLAUDE, get_store
 from claude_dock.identity import same_tailnet_user
 from claude_dock.identity import who as default_who
@@ -198,6 +200,20 @@ def handle_get(h: BaseHTTPRequestHandler, config: DockConfig, allow: Allow = _de
         else:
             page = q.get("page", [None])[0]
             _json(h, {"rev": rev, "items": store.list(page), "pending": len(store.pending()), "me": who(h)})
+        return True
+    if url.path == directory.ICON_PATH:
+        got = directory.icon_data(parse_qs(url.query).get("id", [""])[0]) if allow(h) else None
+        if not got:
+            h.send_error(HTTPStatus.NOT_FOUND)
+            return True
+        h.send_response(HTTPStatus.OK)
+        h.send_header("Content-Type", got[0])
+        h.send_header("Content-Length", str(len(got[1])))
+        h.send_header("Cache-Control", "private, max-age=86400")  # 中身が変わると場所（v=）も変わる
+        h.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")  # SVG を直に開いても何も動かさない
+        h.send_header("X-Content-Type-Options", "nosniff")
+        h.end_headers()
+        h.wfile.write(got[1])
         return True
     if url.path.startswith(STATIC_PREFIX):
         return _static(h, url.path[len(STATIC_PREFIX):]) or (h.send_error(HTTPStatus.NOT_FOUND) or True)

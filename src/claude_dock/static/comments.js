@@ -15,12 +15,14 @@
 //   - エディタの本文など，部品が直に扱えない所は，アプリが compose({key, quote?, start?, pos?}) を呼ぶ
 // 見え方
 //   - コメントのある所の右上に件数の札（未回収は黄，Claude が応えて確認待ちは青）．押すとやりとりの欄が開く
-//   - 選んだ文字には色が付く（CSS Custom Highlight API．textarea の中には付かない）
+//   - 選んだ文字には色が付く（CSS Custom Highlight API．textarea の中には付かない）．色の付いた文字を押すと，
+//     タスクに束ねてあればタスクシートのそのタスクを，なければやりとりの欄を開く
 //   - 「回収 n」は Claude の回収待ちの数（アプリ全体）．押すと同じ画面か親の画面の <claude-dock> に「コメントを回収して」を送る
 //   - Claude はコメントを指示ごとに「タスク」に束ねる．「タスク n」で左にタスクシート（一覧）を開く．タスクを押すと束ねたコメントの所を光らせる．
 //     tasks="cards"（または "both"）なら，束ねたコメントの所にタスクの札も浮かべる（図向け）．チェックで済みにすると束ねたコメントも閉じる
 // 属性：api（既定 /claude-dock/api/comments），page（ページの名前．コメントはページごと），poll（読み直す間隔のミリ秒，既定 4000），
 //       tasks（タスクの見せ方：sheet＝一覧だけ（既定．長い文書向け）／cards＝札も浮かべる（図向け）／both），
+//       no-badges（選んだ文字へのコメントには右上の札を出さない．色の付いた文字を押せば開く），
 //       no-tools（左下の「コメント」「回収」を出さない．アプリが自前のボタンから compose()・collect() を呼ぶとき）
 // プロパティ・メソッド：items（このページのコメントとタスク），pending（アプリ全体の回収待ちの数），compose({key, quote?, start?, pos?})，
 //       collect()，toggleSheet(open?, taskId?)
@@ -395,6 +397,7 @@ class ClaudeComments extends HTMLElement {
   }
 
   #modeClick(e) {
+    // 色の付いた文字を押したときは #quoteClick が受け持つ（main の #markClick と同じ働き．その場にタスクを出すこちらを使う）
     if (!this.mode || e.composedPath().includes(this)) return;
     const el = e.target.closest?.("[data-comment-key]");
     if (!el) return;
@@ -405,6 +408,17 @@ class ClaudeComments extends HTMLElement {
       const pos = { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
       this.compose({ key: el.dataset.commentKey, pos });
     } else this.compose({ key: el.dataset.commentKey });
+  }
+
+  // 色の付いた文字（選んだ文字へのコメント）を押したとき：タスクに束ねてあればタスクシート，なければやりとりの欄を開く
+  #markClick(e) {
+    const sel = this.ownerDocument.getSelection();
+    if (sel && !sel.isCollapsed) return;  // 文字を選んでいるとき
+    const hit = (r) => [...r.getClientRects()].some((b) => e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom);
+    const c = this.#active().find((x) => { const r = this.#range(x); return r && hit(r); });
+    if (!c) return;
+    const t = this.#bundle()[c.id];
+    if (t) this.toggleSheet(true, t.id); else this.show(c.key);
   }
 
   // ---- ペン（手書きのコメント） ----
@@ -569,7 +583,8 @@ class ClaudeComments extends HTMLElement {
     // 文字を選んで付け，タスクに束ねたコメントは，その文字の横（文書の脇）にタスクの番号を出す
     const marked = cards ? [] : this.#active().filter((c) => !c.pos && c.quote && bundle[c.id]);
     const markedIds = new Set(marked.map((c) => c.id));
-    for (const c of this.#active()) if (!c.pos && !(cards && bundle[c.id]) && !markedIds.has(c.id)) (by[c.key] ??= []).push(c);  // 場所を指したものはピンで出す
+    const nob = this.hasAttribute("no-badges");
+    for (const c of this.#active()) if (!c.pos && !(cards && bundle[c.id]) && !markedIds.has(c.id) && !(nob && this.#range(c))) (by[c.key] ??= []).push(c);  // 場所を指したものはピンで出す
     this.$.badges.innerHTML = Object.entries(by).map(([k, cs]) => {
       const tied = cs.every((c) => bundle[c.id]);
       return `<button class="badge${tied ? " bundled" : cs.every((c) => c.state === "review") ? " review" : ""}" data-key="${escH(k)}" title="${escH(cs[0].text.slice(0, 60))}">${

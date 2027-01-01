@@ -19,6 +19,7 @@ def apps_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(session, "live_sessions", lambda: set())
     monkeypatch.setenv("CLAUDE_DOCK_REMOTES", "")  # この PC の設定（ほかの PC・中継）を混ぜない
     monkeypatch.setenv("CLAUDE_DOCK_RELAYS", str(tmp_path / "no-relays.json"))
+    monkeypatch.setenv("CLAUDE_DOCK_DIRECTORY", str(tmp_path / "directory.json"))
 
 
 def test_registry(tmp_path):
@@ -208,7 +209,7 @@ def test_mention(tmp_path, monkeypatch):
     assert sends == []  # 返事はこのアプリの Claude には渡さない
     _run(a, a._handle({"kind": "mention", "app": "ないアプリ", "text": "x"}))
     assert a.items[-1][1]["kind"] == "error"
-    assert a.peer_apps() == [{"name": "論文", "icon": "", "color": ""}]
+    assert a.peer_apps() == [{"name": "論文", "icon": "", "color": "", "img": "", "old": []}]
     t = peers.request_text("テーマ分析", "m1", "こんにちは", 1, user=True)
     assert peers.parse(t)[1]["user"] == "1" and "利用者" in t
 
