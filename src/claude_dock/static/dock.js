@@ -8,6 +8,7 @@
 //   launcher      閉じている間，右下に丸い Claude のボタンを出す（アプリに自前の開くボタンが無いとき）
 //   api           サーバーの道（既定 /api/chat）
 //   storage-key   localStorage の名前の頭（既定 claude-dock）．開いているか・送った発言の履歴を覚える
+//   open-paths    返事の中の `ファイルの道` を押せるようにし，押すと "dock-open-path"（detail: {path, line}）を出す（アプリが開く）
 //   readonly      読むだけ（前の会話を選んで読める．送る・切り替えるはできない）
 //   no-slash      「/」で入力欄へ移る機能を切る
 //   placeholder   入力欄の空のときの文（既定はキーの説明．キーボードの無い端末では「Claude への発言」）
@@ -188,6 +189,9 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 :host([overlay]) .bar { background: rgba(239,239,235,.45); }
 :host([overlay]) .in textarea { background: rgba(255,255,255,.8); }
 :host([overlay]) .log .a { background: rgba(243,244,246,.82); }
+/* ファイルの道（open-paths のアプリだけ押せる） */
+:host([open-paths]) .log code.path { cursor: pointer; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--dock-accent) 60%, transparent); text-underline-offset: 2px; }
+:host([open-paths]) .log code.path:hover { color: var(--dock-accent); }
 /* サイドモード：右にそろえて上から下まで（本文と重ねないので透かさない） */
 @media (min-width: 761px) {
   :host([overlay][open][side]) { top: var(--dock-side-top, 0px); right: 0; bottom: 0; height: auto; border: 0; border-left: 1px solid var(--dock-line);
@@ -240,13 +244,22 @@ function linkify(t) {
   return h + escH(t.slice(last));
 }
 
+// `コード` のうちファイルの道（a/b.tex，figs/x.pdf:12 など）に見えるものには印を付ける（open-paths のアプリでは押すと開く）
+const PATH_RE = /^(?:[\w.~-]+\/)*[\w.-]+\.[A-Za-z][A-Za-z0-9]{0,5}(?::(\d+))?$|^(?:[\w.~-]+\/)+[\w.-]+\/?$/;
+function codeSpan(s) {
+  const m = s.match(PATH_RE);
+  if (!m || /^\d+(\.\d+)*$/.test(s) || s.includes("://")) return `<code>${escH(s)}</code>`;
+  const path = m[1] ? s.slice(0, s.lastIndexOf(":")) : s;
+  return `<code class="path" data-path="${escH(path)}"${m[1] ? ` data-line="${m[1]}"` : ""}>${escH(s)}</code>`;
+}
+
 // 返事の Markdown を軽く整える（見出し・箇条書き・引用・表・コード・太字）
 export function md(text) {
   const out = [];
   const lines = String(text).split("\n");
   let i = 0;
   // 行内: `コード` はそのまま，[文字](URL) と裸の URL は新しいタブで開くリンクに，**太字**
-  const inl = (t) => String(t).split(/(`[^`]+`)/).map((seg, k) => k % 2 ? `<code>${escH(seg.slice(1, -1))}</code>`
+  const inl = (t) => String(t).split(/(`[^`]+`)/).map((seg, k) => k % 2 ? codeSpan(seg.slice(1, -1))
     : linkify(seg).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")).join("");
   while (i < lines.length) {
     const l = lines[i];
@@ -350,6 +363,11 @@ class ClaudeDock extends HTMLElement {
     this.$.text.addEventListener("input", () => this.#fit());
     this.$.log.addEventListener("click", (e) => {
       if (e.target.closest(".stop")) this.#post({ kind: "interrupt" });
+      const pc = this.hasAttribute("open-paths") && e.target.closest("code.path");
+      if (pc) {  // ファイルの道を押した：アプリに開いてもらう（"dock-open-path"，detail: {path, line}）
+        this.dispatchEvent(new CustomEvent("dock-open-path", { detail: { path: pc.dataset.path, line: pc.dataset.line ? Number(pc.dataset.line) : null } }));
+        return;
+      }
       const tb = e.target.closest(".trace");
       if (tb) this.#trace(tb);
     });
