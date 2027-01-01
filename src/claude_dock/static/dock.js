@@ -126,6 +126,7 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 /* 吹き出しの行：左上にアプリのアイコン（どの吹き出しにも出す．長い吹き出しを読み進めても欄の上端に残る） */
 .log .row { display: flex; gap: 6px; align-items: flex-start; align-self: flex-start; max-width: 100%; min-width: 0; }
 .log .row > :not(.av) { min-width: 0; max-width: calc(100% - 32px); align-self: auto; }
+.log .row .av img { width: 100%; height: 100%; object-fit: contain; border-radius: inherit; display: block; }
 .log .row .av { flex: none; width: 26px; height: 26px; border-radius: 6px; color: #fff; font-size: 11px; font-weight: 700; letter-spacing: -.02em;
   display: flex; align-items: center; justify-content: center; font-family: Georgia, "Times New Roman", serif; margin-top: 1px;
   align-self: flex-start; position: sticky; top: 0; z-index: 1; }
@@ -585,7 +586,7 @@ class ClaudeDock extends HTMLElement {
     const list = r && r.ok ? await r.json() : [];
     const xs = list.map((x) => typeof x === "string" ? { name: x } : x);  // 古いサーバーは名前だけ
     this.peerApps = xs.map((x) => x.name);
-    this.appInfo = Object.fromEntries(xs.map((x) => [x.name, x]));
+    this.appInfo = Object.fromEntries(xs.flatMap((x) => [...(x.old || []), x.name].map((n) => [n, x])));  // 前の呼び方でも引ける
     this.#refreshAvatars();
   }
 
@@ -676,11 +677,11 @@ class ClaudeDock extends HTMLElement {
 
   // 文の中のメンション（知っているアプリの名前で始まる「@〜」）．名前の直後に空白が無くてもよい（長い名前を先に当てる）
   #mentions(text) {
-    const names = [...(this.peerApps || []), ...(this.self ? [this.self] : [])].sort((x, y) => y.length - x.length);
+    const names = [...(this.peerApps || []), ...Object.keys(this.appInfo || {}), ...(this.self ? [this.self, ...(this.selfInfo?.old || [])] : [])].sort((x, y) => y.length - x.length);
     const out = new Set();
     for (const m of text.matchAll(MENTION_ALL)) {
       const hit = names.find((n) => m[1].startsWith(n));
-      if (hit) out.add(hit);
+      if (hit) out.add(this.selfInfo?.old?.includes(hit) ? this.self : this.appInfo?.[hit]?.name || hit);  // 前の呼び方は今の呼び方に
     }
     return out;
   }
@@ -778,29 +779,38 @@ class ClaudeDock extends HTMLElement {
 
   #setSelf(it) {
     if (it.peer === undefined) return;
-    const changed = this.self !== it.peer || this.selfInfo?.icon !== it.icon || this.selfInfo?.color !== it.color;
+    const changed = this.self !== it.peer || this.selfInfo?.icon !== it.icon || this.selfInfo?.color !== it.color || this.selfInfo?.img !== it.img;
     this.self = it.peer;
-    this.selfInfo = { icon: it.icon, color: it.color };
+    this.selfInfo = { icon: it.icon, color: it.color, img: it.img, old: it.old };
+    if (changed && it.img) this.#favicon(it.img);
     if (changed) this.#refreshAvatars();
   }
 
-  // アプリのアイコン（角丸の四角に短い文字．文字と色はアプリの設定．無ければ名前の頭と名前から決まる色）
+  // 名簿にアイコンがあれば，ブラウザのタブのアイコンもそれにそろえる（吹き出しと同じ絵になる）
+  #favicon(src) {
+    for (const l of document.querySelectorAll('link[rel~="icon"]')) l.remove();
+    const l = document.createElement("link");
+    l.rel = "icon"; l.href = src;
+    document.head.appendChild(l);
+  }
+
+  // アプリのアイコン（名簿の絵．無ければ角丸の四角に短い文字．文字と色はアプリの設定．無ければ名前の頭と名前から決まる色）
   #info(name) {
-    const x = name === this.self ? this.selfInfo : this.appInfo?.[name];
-    return { icon: x?.icon || [...String(name)].slice(0, 2).join(""), color: x?.color || `hsl(${hue(name)} 55% 42%)` };
+    const x = name === this.self || this.selfInfo?.old?.includes(name) ? this.selfInfo : this.appInfo?.[name];
+    return { img: x?.img || "", icon: x?.icon || [...String(name)].slice(0, 2).join(""), color: x?.color || `hsl(${hue(name)} 55% 42%)` };
   }
 
   #avatar(name) {
-    const { icon, color } = this.#info(name);
-    return `<span class="av" data-app="${escH(name)}" title="${escH(name)}" style="background:${escH(color)}">${escH(icon)}</span>`;
+    const { img, icon, color } = this.#info(name);
+    return `<span class="av" data-app="${escH(name)}" title="${escH(name)}" style="background:${img ? "none" : escH(color)}">${img ? `<img src="${escH(img)}" alt="">` : escH(icon)}</span>`;
   }
 
   // アプリの設定（文字・色）が後から届いたら，出ているアイコンを描き直す
   #refreshAvatars() {
     for (const el of this.$.log.querySelectorAll(".av")) {
-      const { icon, color } = this.#info(el.dataset.app);
-      el.textContent = icon;
-      el.style.background = color;
+      const { img, icon, color } = this.#info(el.dataset.app);
+      if (img) el.innerHTML = `<img src="${escH(img)}" alt="">`; else el.textContent = icon;
+      el.style.background = img ? "none" : color;
       const bubble = el.parentElement.querySelector(".other");  // @ で話しかけた相手の吹き出しの色もアイコンにそろえる
       if (bubble) bubble.style.setProperty("--c", color);
     }

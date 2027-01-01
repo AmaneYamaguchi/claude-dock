@@ -30,6 +30,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
+from claude_dock import directory
 from claude_dock.proc import alive
 from claude_dock.session import CACHE
 
@@ -257,8 +258,20 @@ def send_relay(relay: dict, payload: dict) -> str:
 
 
 def apps() -> dict[str, dict]:
-    """頼める相手：中継の相手，この PC のアプリ，ほかの PC のアプリ（名前@ホスト）．"""
-    return {**relay_apps(), **remote_apps(), **local_apps()}
+    """頼める相手：中継の相手，この PC のアプリ，ほかの PC のアプリ（名前@ホスト）．
+    名簿（directory.py）があれば，呼んでよいものだけを，そこで決めた呼び方で返す．id は登録名．"""
+    return {a["name"]: a for a in _named() if a.get("relay") or directory.allowed(a["id"])}
+
+
+def _named() -> list[dict]:
+    return [{**a, "id": k, "name": directory.call(k)} for k, a in {**relay_apps(), **remote_apps(), **local_apps()}.items()]
+
+
+def find(name: str, anyone: bool = False) -> dict | None:
+    """呼び方・登録名・前の呼び方のどれかで相手を引く．anyone なら呼んでよいかを問わない（頼まれたことの結果を返すとき）．"""
+    xs = _named() if anyone else list(apps().values())
+    return (next((a for a in xs if a["name"] == name), None)
+            or next((a for a in xs if name == a["id"] or name in directory.aliases(a["id"])), None))
 
 
 def post(app: dict, path: str, body: dict, timeout: float = 10) -> dict:
@@ -296,6 +309,7 @@ def parse(text: str) -> tuple[str, dict, str] | None:
 
 def note(name: str) -> str:
     """アプリの会話に添える，アプリどうしの会話の説明．"""
+    name = directory.call(name)
     return f"""
 ## ほかのアプリの Claude との会話
 このアプリは「{name}」．同じ PC やほかの PC（Tailscale．名前が「アプリ名@ホスト」）で動いているほかのアプリ（それぞれの Claude が自分のリポジトリと決まりを持つ）に頼みごとができる．
