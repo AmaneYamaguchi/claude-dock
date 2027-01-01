@@ -269,10 +269,11 @@ class Chat:
 
     def peer_apps(self) -> list[dict]:
         """@ で話しかけられるアプリ（自分のほか）．"""
-        from claude_dock import peers
+        from claude_dock import directory, peers
 
-        return [{"name": a["name"], "icon": a.get("icon", ""), "color": a.get("color", "")}
-                for a in sorted(peers.apps().values(), key=lambda a: a["name"]) if a["name"] != self.config.peer_name]
+        return [{"name": a["name"], "icon": a.get("icon", ""), "color": a.get("color", ""),
+                 "img": directory.icon_url(a["id"]), "old": directory.aliases(a["id"])}
+                for a in sorted(peers.apps().values(), key=lambda a: a["name"]) if a["id"] != self.config.peer_name]
 
     def peer_log(self, rid: str) -> list[dict]:
         """頼み（rid）に応えた回の経過：その頼みの後から，次の発言の前までの返事と道具（今の会話の記録から）．"""
@@ -300,7 +301,7 @@ class Chat:
         """ほかのアプリに，頼み（rid）の経過を聞く．"""
         from claude_dock import peers
 
-        target = peers.apps().get(app)
+        target = peers.find(app)
         if not target:
             return []
         try:
@@ -316,12 +317,18 @@ class Chat:
 
     def self_item(self) -> dict:
         """このアプリの名前とアイコン（欄がつないだ直後，残っている会話より先に送る．吹き出しのアイコンに使う）．"""
-        return {"kind": "self", "peer": self.config.peer_name, "icon": self.config.peer_icon, "color": self.config.peer_color}
+        return {"kind": "self", **self._face()}
+
+    def _face(self) -> dict:
+        from claude_dock import directory
+
+        me = self.config.peer_name
+        return {"peer": directory.call(me) if me else me, "icon": self.config.peer_icon, "color": self.config.peer_color,
+                "img": directory.icon_url(me) if me else "", "old": directory.aliases(me) if me else []}
 
     def state(self) -> dict:
         return {"kind": "state", "session": self.session_id or self.lost, "busy": self.busy, "mode": self.mode,
-                "modes": PERMISSION_MODES, "peer": self.config.peer_name,
-                "icon": self.config.peer_icon, "color": self.config.peer_color,
+                "modes": PERMISSION_MODES, **self._face(),
                 "limited": self.limited, "update": getattr(self, "update", None)}
 
     def _mine(self) -> set[str]:
@@ -486,12 +493,12 @@ class Chat:
                 return out
             texts = [b for b in blocks if b.get("type") == "text"]
             if texts:
-                from claude_dock import peers
+                from claude_dock import directory, peers
 
                 got = peers.parse(texts[0].get("text") or "")
                 if got:  # ほかのアプリからの頼み・結果
                     kind, attr, body = got
-                    return [{"kind": "peer_in" if kind == peers.TAG_IN else "peer_back", "from": attr.get("from", "?"),
+                    return [{"kind": "peer_in" if kind == peers.TAG_IN else "peer_back", "from": directory.call(attr.get("from", "?")),
                              "id": attr.get("id", ""), "text": body, "user": attr.get("user") == "1"}]
             for b in texts:  # 頭に添えたページの知らせは，履歴には出さない
                 if f"</{CONTEXT_TAG}>" in (b.get("text") or ""):
@@ -500,13 +507,15 @@ class Chat:
                                 for b in texts):
                 return []
             return [{"kind": "user", "blocks": texts}]
+        from claude_dock import directory
+
         out = [{"kind": "assistant", "blocks": blocks}]
         for b in blocks:  # ほかのアプリに頼んだこと
             if b.get("type") == "tool_use" and b.get("name") == "mcp__apps__ask_app":
                 x = b.get("input") or {}
-                out.append({"kind": "peer_out", "to": x.get("app", "?"), "text": x.get("text", "")})
+                out.append({"kind": "peer_out", "to": directory.call(x.get("app", "?")), "text": x.get("text", "")})
                 if b.get("id"):
-                    self._asked[b["id"]] = x.get("app", "?")
+                    self._asked[b["id"]] = directory.call(x.get("app", "?"))
         return out
 
     async def _read(self) -> None:
@@ -686,7 +695,7 @@ class Chat:
         @tool("list_apps", "同じ PC とほかの PC（名前@ホスト）で動いている，頼みごとのできるアプリの一覧（名前・作業場所）", {})
         async def list_apps(args):
             me = self.config.peer_name
-            rows = [f"- {a['name']}（{a['cwd']}）" for a in peers.apps().values() if a["name"] != me]
+            rows = [f"- {a['name']}（{a['cwd']}）" for a in peers.apps().values() if a["id"] != me]
             return text("\n".join(rows) or "ほかに動いているアプリはない")
 
         @tool("ask_app", f"ほかのアプリの Claude に頼みごとをし，相手が終えるまで（最大 {peers.WAIT // 60} 分）待って答えを受け取る．"
@@ -741,10 +750,11 @@ class Chat:
         from claude_dock import peers
 
         me = self.config.peer_name
-        target = peers.apps().get(app)
-        if not target or app == me:
-            names = [a for a in peers.apps() if a != me]
-            return f"「{app}」というアプリは動いていない（動いているもの：{'，'.join(names) or 'なし'}）"
+        target = peers.find(app)
+        if not target or target["id"] == me:
+            names = [n for n, a in peers.apps().items() if a["id"] != me]
+            return f"「{app}」というアプリは動いていないか，名簿で呼べるようになっていない（動いているもの：{'，'.join(names) or 'なし'}）"
+        app = target["name"]
         if target.get("relay"):  # 中継の相手：渡すだけで待たない（結果は後から peer-result で届く）
             rid = secrets.token_hex(4)
             try:
@@ -778,12 +788,13 @@ class Chat:
     async def _mention(self, app: str, body: str) -> None:
         from claude_dock import peers
 
-        target = peers.apps().get(app) if self.config.peer_name else None
+        target = peers.find(app) if self.config.peer_name else None
         if not body:
             return
-        if not target or app == self.config.peer_name:
-            self.emit({"kind": "error", "text": f"「{app}」は起動していません"})
+        if not target or target["id"] == self.config.peer_name:
+            self.emit({"kind": "error", "text": f"「{app}」は起動していないか，呼べるようになっていません"})
             return
+        app = target["name"]
         if target.get("relay"):  # 中継の相手：この欄の Claude が文脈をまとめて渡す（利用者が説明し直さなくて済むように）
             text = (f"（利用者が @{app} で「{app}」への頼みを書いた．「{app}」は中継の相手で，この会話を見られない．"
                     f"この会話の文脈（目的・経緯・決まったこと・関係するファイル・報告の仕方）をまとめて頼みの中身に添え，"
@@ -806,11 +817,11 @@ class Chat:
         return {"back_port": port, "back_token": self.peer_token} if port and self.peer_token else {}
 
     async def _peer_request(self, data: dict) -> None:
-        from claude_dock import peers
+        from claude_dock import directory, peers
 
         if isinstance(data.get("back"), dict) and data.get("id"):
             self.back[str(data["id"])] = data["back"]
-        sender, rid, body = str(data.get("from") or "?"), str(data.get("id") or ""), str(data.get("text") or "")
+        sender, rid, body = directory.call(str(data.get("from") or "?")), str(data.get("id") or ""), str(data.get("text") or "")
         depth = int(data.get("depth") or 1)
         user = bool(data.get("user"))
         if depth > peers.MAX_DEPTH or not body:
@@ -825,7 +836,9 @@ class Chat:
         await self._drain()
 
     async def _peer_result(self, data: dict) -> None:
-        app, rid, body = str(data.get("from") or "?"), str(data.get("id") or ""), str(data.get("text") or "")
+        from claude_dock import directory
+
+        app, rid, body = directory.call(str(data.get("from") or "?")), str(data.get("id") or ""), str(data.get("text") or "")
         if rid in self.mentions:  # 利用者が @ で話しかけた相手の返事：欄に出すだけ（このアプリの Claude には渡さない）
             self.emit({"kind": "peer_back", "from": app, "id": rid, "text": body, "mention": True})
             self.mentions.pop(rid, None)
@@ -869,7 +882,7 @@ class Chat:
     async def _reply(self, app: str, rid: str, body: str) -> None:
         from claude_dock import peers
 
-        target = self.back.pop(rid, None) or peers.apps().get(app)
+        target = self.back.pop(rid, None) or peers.find(app, anyone=True)
         if not target:
             self.emit({"kind": "error", "text": f"「{app}」が動いていないので，結果を返せなかった"})
             return

@@ -19,6 +19,10 @@
 //   dock.watchKeys(document)                   その文書で「/」を押すと欄を開いて入力欄へ移る（自分の document は自動．
 //                                              同じオリジンの iframe の中の文書は，アプリが読み込んだときに渡す）
 // 幅：欄の左の縁をドラッグで変えられる（storage-key ごとに覚える．縁をダブルクリックで元に戻す）
+// サイドモード（overlay のとき）：上の縁を --dock-side-top（アプリの上段の下の縁）まで引き上げるか，上段の「⇥」で，浮かぶ窓をやめて右にそろえる（本文と重ねない）．
+//   もう一度「⇥」か，上の縁を下へ引くと浮かぶ窓に戻る（storage-key ごとに覚える）．上端の位置は --dock-side-top（既定 0）．
+//   そのあいだ <html> に --claude-dock-side（欄の幅．それ以外は 0px）を置き，"dock-layout"（detail: {side, width}）を出す．
+//   アプリは .main { margin-right: var(--claude-dock-side, 0px) } のようにして本文を欄の左に収める
 // 見た目は CSS で外から変えられる（claude-dock { --dock-width: 360px } など）．色は --dock-accent ほか（下の :host）
 
 const LOGO = `<svg viewBox="0 0 24 24" fill="#D97757"><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg>`;
@@ -122,6 +126,7 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 /* 吹き出しの行：左上にアプリのアイコン（どの吹き出しにも出す．長い吹き出しを読み進めても欄の上端に残る） */
 .log .row { display: flex; gap: 6px; align-items: flex-start; align-self: flex-start; max-width: 100%; min-width: 0; }
 .log .row > :not(.av) { min-width: 0; max-width: calc(100% - 32px); align-self: auto; }
+.log .row .av img { width: 100%; height: 100%; object-fit: contain; border-radius: inherit; display: block; }
 .log .row .av { flex: none; width: 26px; height: 26px; border-radius: 6px; color: #fff; font-size: 11px; font-weight: 700; letter-spacing: -.02em;
   display: flex; align-items: center; justify-content: center; font-family: Georgia, "Times New Roman", serif; margin-top: 1px;
   align-self: flex-start; position: sticky; top: 0; z-index: 1; }
@@ -183,8 +188,22 @@ button:disabled { cursor: default; opacity: .4; background: var(--dock-bg); }
 :host([overlay]) .bar { background: rgba(239,239,235,.45); }
 :host([overlay]) .in textarea { background: rgba(255,255,255,.8); }
 :host([overlay]) .log .a { background: rgba(243,244,246,.82); }
+/* サイドモード：右にそろえて上から下まで（本文と重ねないので透かさない） */
+@media (min-width: 761px) {
+  :host([overlay][open][side]) { top: var(--dock-side-top, 0px); right: 0; bottom: 0; height: auto; border: 0; border-left: 1px solid var(--dock-line);
+    border-radius: 0; box-shadow: none; background: var(--dock-bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  :host([side]) .bar { background: var(--dock-bar); }
+  :host([side]) .in textarea { background: #fff; }
+  :host([side]) .log .a { background: var(--dock-bubble); }
+}
+.bar .side { position: absolute; top: 6px; right: 38px; width: 26px; height: 24px; padding: 0; line-height: 1; display: none; }
+:host([overlay]) .bar .side { display: block; }
+:host([side]) .bar .side { background: var(--dock-bar); border-color: var(--dock-accent); color: var(--dock-accent); }
+:host([overlay]) .bar { padding-right: 70px; }
 /* 狭い画面：下から出る板にする */
 @media (max-width: 760px) {
+  .bar .side { display: none !important; }
+  :host([overlay]) .bar { padding-right: 40px; }
   :host([open]), :host([overlay][open]) { position: fixed; inset: auto 0 0 0; height: 70vh; width: auto; z-index: 20; border: 0; border-radius: 0;
     border-top: 2px solid #1f2328; box-shadow: 0 -4px 16px rgba(0,0,0,.15); background: var(--dock-bg); backdrop-filter: none; }
   :host([open]) .grip { display: none; }
@@ -305,6 +324,7 @@ class ClaudeDock extends HTMLElement {
           <select class="sess" title="このアプリのチャットを選んで再開．他のチャットは閲覧のみ（複製して続けることはできます）"><option value="">${T.pick}</option></select>
           <label class="mode" title="自動モード：危なそうな操作だけ確認する（オフにすると毎回確認．Shift+Tab）"><input type="checkbox"> 自動モード</label>
           <span class="grow"></span>
+          <button class="side" title="右にそろえる（本文と重ねない）" aria-label="右にそろえる">⇥</button>
           <button class="x" title="閉じる" aria-label="閉じる">×</button>
         </div>
         <div class="view" hidden><span>${T.viewing}</span><button class="copy" title="${T.copyTitle}">${T.copy}</button><button class="back">${T.back}</button></div>
@@ -324,6 +344,7 @@ class ClaudeDock extends HTMLElement {
     q(".upd-later").addEventListener("click", () => { if (this.s.update) this.#dismissUpdate(this.s.update); });
     q(".launch").addEventListener("click", () => this.open());
     q(".x").addEventListener("click", () => this.close());
+    q(".side").addEventListener("click", () => this.setSide(!this.side));
     this.$.send.addEventListener("click", () => this.#sendInput());
     this.$.text.addEventListener("keydown", (e) => this.#key(e));
     this.$.text.addEventListener("input", () => this.#fit());
@@ -372,11 +393,17 @@ class ClaudeDock extends HTMLElement {
     g.addEventListener("dblclick", () => { this.style.removeProperty("--dock-width"); this.#store("width", null); });
   }
 
-  // 重ねるとき：上の縁をドラッグして高さを変える
-  // （今後：上端まで引き上げたら，浮かぶ窓をやめて右側にそろえる表示へ切り替える予定）
+  // 重ねるとき：上の縁をドラッグして高さを変える．上端まで引き上げたらサイドモード，サイドモードで下へ引けば浮かぶ窓に戻る
   #vgrip(g) {
     let y0 = 0, h0 = 0;
-    const move = (e) => this.#setHeight(h0 + (y0 - e.clientY));
+    const move = (e) => {
+      if (this.side) {
+        if (e.clientY - y0 > 40) { this.setSide(false); y0 = e.clientY; h0 = this.getBoundingClientRect().height; }
+        return;
+      }
+      this.#setHeight(h0 + (y0 - e.clientY));
+      if (this.getBoundingClientRect().top <= this.#sideTop() + 4) { this.setSide(true); y0 = e.clientY; }  // アプリの上段の下の縁まで引き上げた
+    };
     g.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
@@ -389,6 +416,7 @@ class ClaudeDock extends HTMLElement {
       if (!g.classList.contains("drag")) return;
       g.removeEventListener("pointermove", move);
       g.classList.remove("drag"); this.classList.remove("resizing");
+      if (this.side) return;
       this.#store("height", Math.round(this.getBoundingClientRect().height));
     };
     g.addEventListener("pointerup", end);
@@ -396,14 +424,38 @@ class ClaudeDock extends HTMLElement {
     g.addEventListener("dblclick", () => { this.style.removeProperty("--dock-height"); this.#store("height", null); });
   }
 
+  // サイドモードの上端（--dock-side-top．アプリの上段の下の縁）．引き上げてここに届いたらサイドモード
+  #sideTop() { return parseFloat(getComputedStyle(this).getPropertyValue("--dock-side-top")) || 0; }
+
   #setHeight(h) {
-    const max = window.innerHeight - 24;  // 上下に少し余白
+    const max = window.innerHeight - 12 - Math.max(0, this.#sideTop() - 4);  // 上段より上には伸ばさない（そこでサイドモードに切り替わる）
     this.style.setProperty("--dock-height", `${Math.round(Math.min(max, Math.max(240, h)))}px`);
   }
 
   #setWidth(w) {
     const max = Math.max(320, window.innerWidth - 240);  // 左のページが少しは残るように
     this.style.setProperty("--dock-width", `${Math.round(Math.min(max, Math.max(280, w)))}px`);
+    this.#layout();
+  }
+
+  // サイドモード（overlay のときだけ）
+  get side() { return this.hasAttribute("side"); }
+  setSide(on) {
+    on = !!on && this.hasAttribute("overlay");
+    this.toggleAttribute("side", on);
+    this.#store("side", on);
+    this.shadowRoot.querySelector(".side").title = on ? "浮かぶ窓に戻す" : "右にそろえる（本文と重ねない）";
+    this.#layout();
+  }
+  // 本文を欄の左に収めるための幅を <html> に置く（サイドモードで開いていて，広い画面のときだけ）
+  #layout() {
+    const on = this.side && this.isOpen && window.matchMedia("(min-width: 761px)").matches;
+    const w = on ? Math.round(this.getBoundingClientRect().width) : 0;
+    if (this.s && this.s.sideW === w) return;
+    if (this.s) this.s.sideW = w;
+    document.documentElement.style.setProperty("--claude-dock-side", `${w}px`);
+    this.dispatchEvent(new CustomEvent("dock-layout", { detail: { side: on, width: w } }));
+    window.dispatchEvent(new Event("resize"));  // 図・PDF など，幅で描き直す部品のために
   }
 
   get api() { return this.getAttribute("api") || "/api/chat"; }
@@ -432,6 +484,8 @@ class ClaudeDock extends HTMLElement {
     const h = this.#store("height");
     if (typeof h === "number") this.#setHeight(h);
     if (this.#store("chat") && !this.isOpen) this.open();
+    if (this.#store("side")) this.setSide(true);
+    window.addEventListener("resize", () => this.#layout());
   }
 
   // 「/」で欄を開いて入力欄へ移る（文字を打つ所にいるときは，ふつうに「/」を打てるように何もしない）
@@ -477,6 +531,7 @@ class ClaudeDock extends HTMLElement {
     if (!this.isOpen) {
       this.setAttribute("open", "");
       this.#store("chat", true);
+      setTimeout(() => this.#layout(), 0);
       this.dispatchEvent(new CustomEvent("dock-toggle", { detail: { open: true } }));
     }
     this.#connect();
@@ -487,6 +542,7 @@ class ClaudeDock extends HTMLElement {
     if (!this.isOpen) return;
     this.removeAttribute("open");
     this.#store("chat", false);
+    this.#layout();
     this.dispatchEvent(new CustomEvent("dock-toggle", { detail: { open: false } }));
   }
 
@@ -530,7 +586,7 @@ class ClaudeDock extends HTMLElement {
     const list = r && r.ok ? await r.json() : [];
     const xs = list.map((x) => typeof x === "string" ? { name: x } : x);  // 古いサーバーは名前だけ
     this.peerApps = xs.map((x) => x.name);
-    this.appInfo = Object.fromEntries(xs.map((x) => [x.name, x]));
+    this.appInfo = Object.fromEntries(xs.flatMap((x) => [...(x.old || []), x.name].map((n) => [n, x])));  // 前の呼び方でも引ける
     this.#refreshAvatars();
   }
 
@@ -621,11 +677,11 @@ class ClaudeDock extends HTMLElement {
 
   // 文の中のメンション（知っているアプリの名前で始まる「@〜」）．名前の直後に空白が無くてもよい（長い名前を先に当てる）
   #mentions(text) {
-    const names = [...(this.peerApps || []), ...(this.self ? [this.self] : [])].sort((x, y) => y.length - x.length);
+    const names = [...(this.peerApps || []), ...Object.keys(this.appInfo || {}), ...(this.self ? [this.self, ...(this.selfInfo?.old || [])] : [])].sort((x, y) => y.length - x.length);
     const out = new Set();
     for (const m of text.matchAll(MENTION_ALL)) {
       const hit = names.find((n) => m[1].startsWith(n));
-      if (hit) out.add(hit);
+      if (hit) out.add(this.selfInfo?.old?.includes(hit) ? this.self : this.appInfo?.[hit]?.name || hit);  // 前の呼び方は今の呼び方に
     }
     return out;
   }
@@ -723,29 +779,38 @@ class ClaudeDock extends HTMLElement {
 
   #setSelf(it) {
     if (it.peer === undefined) return;
-    const changed = this.self !== it.peer || this.selfInfo?.icon !== it.icon || this.selfInfo?.color !== it.color;
+    const changed = this.self !== it.peer || this.selfInfo?.icon !== it.icon || this.selfInfo?.color !== it.color || this.selfInfo?.img !== it.img;
     this.self = it.peer;
-    this.selfInfo = { icon: it.icon, color: it.color };
+    this.selfInfo = { icon: it.icon, color: it.color, img: it.img, old: it.old };
+    if (changed && it.img) this.#favicon(it.img);
     if (changed) this.#refreshAvatars();
   }
 
-  // アプリのアイコン（角丸の四角に短い文字．文字と色はアプリの設定．無ければ名前の頭と名前から決まる色）
+  // 名簿にアイコンがあれば，ブラウザのタブのアイコンもそれにそろえる（吹き出しと同じ絵になる）
+  #favicon(src) {
+    for (const l of document.querySelectorAll('link[rel~="icon"]')) l.remove();
+    const l = document.createElement("link");
+    l.rel = "icon"; l.href = src;
+    document.head.appendChild(l);
+  }
+
+  // アプリのアイコン（名簿の絵．無ければ角丸の四角に短い文字．文字と色はアプリの設定．無ければ名前の頭と名前から決まる色）
   #info(name) {
-    const x = name === this.self ? this.selfInfo : this.appInfo?.[name];
-    return { icon: x?.icon || [...String(name)].slice(0, 2).join(""), color: x?.color || `hsl(${hue(name)} 55% 42%)` };
+    const x = name === this.self || this.selfInfo?.old?.includes(name) ? this.selfInfo : this.appInfo?.[name];
+    return { img: x?.img || "", icon: x?.icon || [...String(name)].slice(0, 2).join(""), color: x?.color || `hsl(${hue(name)} 55% 42%)` };
   }
 
   #avatar(name) {
-    const { icon, color } = this.#info(name);
-    return `<span class="av" data-app="${escH(name)}" title="${escH(name)}" style="background:${escH(color)}">${escH(icon)}</span>`;
+    const { img, icon, color } = this.#info(name);
+    return `<span class="av" data-app="${escH(name)}" title="${escH(name)}" style="background:${img ? "none" : escH(color)}">${img ? `<img src="${escH(img)}" alt="">` : escH(icon)}</span>`;
   }
 
   // アプリの設定（文字・色）が後から届いたら，出ているアイコンを描き直す
   #refreshAvatars() {
     for (const el of this.$.log.querySelectorAll(".av")) {
-      const { icon, color } = this.#info(el.dataset.app);
-      el.textContent = icon;
-      el.style.background = color;
+      const { img, icon, color } = this.#info(el.dataset.app);
+      if (img) el.innerHTML = `<img src="${escH(img)}" alt="">`; else el.textContent = icon;
+      el.style.background = img ? "none" : color;
       const bubble = el.parentElement.querySelector(".other");  // @ で話しかけた相手の吹き出しの色もアイコンにそろえる
       if (bubble) bubble.style.setProperty("--c", color);
     }
